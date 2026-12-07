@@ -1,6 +1,6 @@
 [package]
 name = "relax-tauri"
-version = "0.1.0"
+version = "0.1.2"
 edition = "2021"
 description = "Relax TM - native Rust desktop + Android (Tauri)"
 license = "MIT OR Apache-2.0"

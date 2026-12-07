@@ -8,8 +8,12 @@
 <meta name="description" content="Relax TM: clean, customizable, multi-provider music player. Zero ads. Honest. Everything free. Dark mode + liquid glass.">
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="preconnect" href="https://www.youtube-nocookie.com">
+<link rel="preconnect" href="https://www.youtube.com">
+<link rel="preconnect" href="https://i.ytimg.com">
 <link rel="preconnect" href="https://open.spotify.com">
 <link rel="preconnect" href="https://w.soundcloud.com">
+<link rel="preconnect" href="https://i1.sndcdn.com">
+<link rel="preconnect" href="https://archive.org">
 <link rel="dns-prefetch" href="https://archive.org">
 <link rel="dns-prefetch" href="https://i.ytimg.com">
 <link rel="stylesheet" href="/app.css">
@@ -167,10 +171,15 @@
         <label>Preferred quality <select id="s_preferred_quality"><option value="lossy96">96</option><option value="lossy160">160</option><option value="lossy320">320</option><option value="lossless">Lossless</option><option value="hires">Hi-Res</option></select></label>
       </div>
 
-      <div class="card"><h3>Equalizer + loudness <span class="muted small">real Web Audio; honest</span></h3>
+      <div class="card"><h3>Equalizer + Pitch <span class="muted small">real Web Audio; honest</span></h3>
         <label>Bass <input type="range" id="eqBass" min="-12" max="12" step="1" value="0"></label>
         <label>Mid <input type="range" id="eqMid" min="-12" max="12" step="1" value="0"></label>
         <label>Treble <input type="range" id="eqTreble" min="-12" max="12" step="1" value="0"></label>
+        <label>Pitch <span id="pitchVal" class="muted small">1.00x</span> <input type="range" id="eqPitch" min="0.5" max="1.5" step="0.01" value="1"></label>
+        <label>Balance <input type="range" id="eqBalance" min="-1" max="1" step="0.05" value="0"></label>
+        <label class="row"><input type="checkbox" id="eqMaxQ"> Highest quality (never downgrade)</label>
+        <button class="ghost" onclick="resetSound()">Reset sound</button>
+        <p class="muted small">Pitch works like a DJ pitch fader (tempo changes with it) and also applies to YouTube embeds. EQ/Balance apply to direct streams.</p>
       </div>
 
       <div class="card" id="cloudCard"><h3><span data-icon="cloud"></span> Cloud account — your one account</h3>
@@ -217,7 +226,7 @@
       <div class="card"><h3>SmartRank algorithm <span class="muted small">customize every weight</span></h3><div id="weights"></div></div>
       <div class="card"><h3>Local music</h3><label>Folder <input type="text" id="s_local_music_dir" placeholder="music"></label></div>
       <div class="card"><h3>Updates (GitHub)</h3>
-        <p class="muted small">Relax checks your GitHub releases for a newer version — automatically at startup and every 6 hours, or right now with the button. Enter your repo once (`owner/repo` or the full GitHub URL; saved on this device by the server), publish a Release with <b>Relax-Setup.exe</b> attached, and updates appear here and as a toast. Current version: <b>0.1.1</b>.</p>
+        <p class="muted small">Relax checks GitHub releases once every time the app starts — if a newer version exists it downloads, installs, and restarts itself automatically. You can also check right now with the button. Enter your repo once (`owner/repo` or the full GitHub URL; saved on this device by the server) and publish a Release with <b>Relax-Setup.exe</b> attached. Current version: <b>0.1.2</b>.</p>
         <div class="row"><input type="text" id="ghRepo" placeholder="owner/repo (e.g. yourname/relax)" style="max-width:300px"><button class="ghost" onclick="saveGhRepo()">Save &amp; check</button></div>
         <div id="updStatus" class="muted small"></div>
         <div class="row"><a id="updLink" class="primary" style="padding:9px 14px;border-radius:999px;text-decoration:none" href="#" target="_blank" rel="noopener" hidden>Download update</a></div></div>

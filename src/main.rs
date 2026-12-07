@@ -22,7 +22,7 @@ use model::{PlaybackQuality, Track};
 use provider::{MusicProvider, ProviderRegistry};
 use smartrank::{Action, HistoryEntry};
 use settings::Settings;
-use std::io::{Read, Seek, SeekFrom, Write};
+use std::io::{BufRead, BufReader, Read, Seek, SeekFrom, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -119,6 +119,7 @@ fn main() {
     std::env::set_var("RELAX_DATA", data_dir.display().to_string()); // lets provider token refresh persist locally
     load_local_secrets(&data_dir); // bring pasted (local-only) provider keys back after a restart
     oauth::load_local_oauth(&data_dir); // bring saved OAuth client configs + user tokens back (local-only)
+    std::thread::spawn(|| provider::sc_prewarm_public_client_id()); // warm SoundCloud's no-key client_id off the critical path
 
     let settings_path = settings::settings_path(&data_dir);
     let history_path = data_dir.join("history.tsv");
@@ -137,6 +138,16 @@ fn main() {
         downloads_dir,
         settings: Mutex::new(Settings::load(&settings_path)),
     });
+
+    {
+        // One automatic update check per app start: if a newer release exists,
+        // download it, install silently, and restart into it. No periodic polling.
+        let app2 = Arc::clone(&app);
+        std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_secs(4));
+            auto_update_once(&app2);
+        });
+    }
 
     let addr = format!("127.0.0.1:{port}");
     let listener = match TcpListener::bind(&addr) {
@@ -209,7 +220,7 @@ fn handle(mut stream: TcpStream, app: &App) {
         }
     }
     body.truncate(content_length);
-    let body_str = String::from_utf8_lossy(&body).to_string();
+    let body_str = String::from_utf8(body).unwrap_or_else(|e| String::from_utf8_lossy(&e.into_bytes()).into_owned());
 
     let path = url.split('?').next().unwrap_or("/").to_string();
     let query = json::query_pairs(&url);
@@ -637,7 +648,7 @@ fn provider_test(app: &App, provider: &str) -> (bool, String) {
             } else if env_set("SOUNDCLOUD_CLIENT_ID") {
                 (false, format!("Only a legacy SoundCloud Client ID is saved. Paste Client ID + Secret, press Save, add this redirect URI in your SoundCloud app: {}, then press Login with SoundCloud.", oauth::redirect_uri("soundcloud")))
             } else {
-                (false, format!("Paste a SoundCloud Client ID + Secret and press Save. Add this redirect URI in your SoundCloud app: {}. Then press Login with SoundCloud.", oauth::redirect_uri("soundcloud")))
+                (false, format!("SoundCloud public search did not answer just now (temporary — no key is required for public tracks; press Test again in a moment). Or paste a SoundCloud Client ID + Secret, add this redirect URI in your SoundCloud app: {}, then press Login with SoundCloud.", oauth::redirect_uri("soundcloud")))
             }
         }
         "podcast" => {
@@ -951,7 +962,7 @@ fn update_check_json(app: &App, repo_override: &str) -> String {
             json::kv("error", &format!("GitHub check failed for {repo}: {detail}. Make sure the repo is public and has a published (non-draft) Release.")));
     }
     // Collect release assets (name + browser_download_url pairs) and prefer the setup installer.
-    let mut assets: Vec<(u8, String, String)> = Vec::new();
+    let mut assets: Vec<(u8, String, String, u64)> = Vec::new();
     let mut from = 0usize;
     while let Some(p) = resp[from..].find("\"browser_download_url\":\"") {
         let at = from + p;
@@ -971,20 +982,156 @@ fn update_check_json(app: &App, repo_override: &str) -> String {
                 else if lower.ends_with(".apk") { 4 }
                 else if lower.ends_with(".zip") { 5 }
                 else { 9 };
-            assets.push((rank, name, download_url));
+            let size = {
+                let window_start = at.saturating_sub(2000);
+                let window = &resp[window_start..at];
+                window.rfind("\"size\":").and_then(|sp| {
+                    let after = &window[sp + 7..];
+                    let digits: String = after.chars().take_while(|c| c.is_ascii_digit()).collect();
+                    digits.parse::<u64>().ok()
+                }).unwrap_or(0)
+            };
+            assets.push((rank, name, download_url, size));
         }
         from = at + 24;
     }
     assets.sort();
-    let (asset_name, asset_url) = assets.first().map(|(_, n, u)| (n.clone(), u.clone())).unwrap_or_default();
+    let (asset_name, asset_url, asset_size) = assets.first().map(|(_, n, u, s)| (n.clone(), u.clone(), *s)).unwrap_or_default();
     let available = cmp_version(&latest, APP_VERSION) == std::cmp::Ordering::Greater;
     let release_url = crate::json::json_str(&resp, "html_url").unwrap_or_default();
-    format!("{{{},{},{},{},{},{},{},{},{}}}",
+    format!("{{{},{},{},{},{},{},{},{},{},{}}}",
         json::kb("ok", true), json::kb("configured", true), json::kv("repo", &repo),
         json::kv("current_version", APP_VERSION), json::kv("latest_version", &latest),
         json::kb("update_available", available),
         json::kv("asset_name", &asset_name), json::kv("asset_url", &asset_url),
+        json::kn("asset_size", asset_size as i64),
         json::kv("release_url", &release_url))
+}
+
+fn update_installing() -> &'static Mutex<bool> {
+    static INSTALLING: std::sync::OnceLock<Mutex<bool>> = std::sync::OnceLock::new();
+    INSTALLING.get_or_init(|| Mutex::new(false))
+}
+
+fn ps_quote(s: &str) -> String {
+    format!("'{}'", s.replace('\'', "''"))
+}
+
+fn perform_update_install(app: &App, from_auto: bool) -> Result<String, String> {
+    if !cfg!(windows) {
+        return Err("Automatic update is available on Windows desktop only".into());
+    }
+    if std::env::var("RELAX_NO_AUTOUPDATE").map(|v| {
+        let v = v.trim();
+        !v.is_empty() && v != "0" && !v.eq_ignore_ascii_case("false")
+    }).unwrap_or(false) {
+        return Err("Automatic update is disabled (RELAX_NO_AUTOUPDATE is set)".into());
+    }
+    {
+        let mut g = update_installing().lock().map_err(|_| "update lock poisoned".to_string())?;
+        if *g { return Err("Update already in progress".into()); }
+        *g = true;
+    }
+    match perform_update_install_inner(app, from_auto) {
+        Ok(v) => Ok(v),
+        Err(e) => {
+            if let Ok(mut g) = update_installing().lock() { *g = false; }
+            Err(e)
+        }
+    }
+}
+
+fn perform_update_install_inner(app: &App, from_auto: bool) -> Result<String, String> {
+    let check = update_check_json(app, "");
+    if !check.contains("\"ok\":true") {
+        return Err(crate::json::json_str(&check, "error").unwrap_or_else(|| "update check failed".into()));
+    }
+    if !check.contains("\"update_available\":true") {
+        return Err("No update available".into());
+    }
+    let latest = crate::json::json_str(&check, "latest_version").unwrap_or_default();
+    let asset_name = crate::json::json_str(&check, "asset_name").unwrap_or_default();
+    let asset_url = crate::json::json_str(&check, "asset_url").unwrap_or_default();
+    let asset_size = crate::json::json_num(&check, "asset_size").unwrap_or(0.0) as u64;
+    let lname = asset_name.to_lowercase();
+    if asset_url.is_empty() || !lname.ends_with(".exe") || !(lname.contains("setup") || lname.contains("install")) {
+        return Err(format!("Release asset '{asset_name}' is not a Windows setup installer; download it manually from the release page."));
+    }
+
+    let updates_dir = app.data_dir.join("updates");
+    std::fs::create_dir_all(&updates_dir).map_err(|e| format!("could not create updates folder: {e}"))?;
+    let marker = updates_dir.join("autoupdate-attempt.txt");
+    let now = account::now_unix();
+    if from_auto {
+        if let Ok(text) = std::fs::read_to_string(&marker) {
+            if let Some((v, at)) = text.trim().split_once('@') {
+                if v == latest {
+                    if let Ok(at) = at.parse::<i64>() {
+                        if now - at < 6 * 3600 {
+                            return Err("Automatic update for this version was already attempted recently; it will retry on a later restart".into());
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let _ = std::fs::write(&marker, format!("{latest}@{now}\n"));
+
+    let safe_ver: String = latest.chars().map(|c| {
+        if c.is_ascii_alphanumeric() || c == '.' || c == '-' || c == '_' { c } else { '-' }
+    }).collect();
+    let dest = updates_dir.join(format!("Relax-Setup-{safe_ver}.exe"));
+    crate::http::curl_download_follow(&asset_url, &dest.to_string_lossy())?;
+    let len = std::fs::metadata(&dest).map(|m| m.len()).unwrap_or(0);
+    if len == 0 || (asset_size > 0 && len != asset_size) {
+        let _ = std::fs::remove_file(&dest);
+        return Err(format!("Downloaded installer has the wrong size ({len} bytes, expected {asset_size}); refusing to run it. Try again later."));
+    }
+
+    let install_dir = std::env::current_exe().ok()
+        .and_then(|p| p.parent().map(|d| d.to_path_buf()))
+        .unwrap_or_else(|| app.data_dir.clone());
+    let lines = [
+        "$ErrorActionPreference = 'SilentlyContinue'",
+        "try { Wait-Process -Id __PID__ -Timeout 25 } catch {}",
+        "Start-Sleep -Seconds 1",
+        "$dir = __DIR__",
+        "Get-Process | Where-Object { try { $_.Path -and $_.Path.StartsWith($dir) } catch { $false } } | Stop-Process -Force",
+        "Start-Sleep -Seconds 1",
+        "Start-Process -FilePath __DEST__ -ArgumentList '/S' -Wait",
+        "Start-Sleep -Seconds 1",
+        "$app = Join-Path $dir 'relax-tauri.exe'",
+        "if (!(Test-Path $app)) { $app = Join-Path $dir 'Relax.exe' }",
+        "if (Test-Path $app) { Start-Process -FilePath $app }",
+    ];
+    let script = lines.join("\n")
+        .replace("__PID__", &std::process::id().to_string())
+        .replace("__DIR__", &ps_quote(&install_dir.to_string_lossy()))
+        .replace("__DEST__", &ps_quote(&dest.to_string_lossy()));
+    let script_path = updates_dir.join("relax-update.ps1");
+    std::fs::write(&script_path, script).map_err(|e| format!("could not write updater script: {e}"))?;
+    std::process::Command::new("powershell")
+        .args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden", "-File"])
+        .arg(&script_path)
+        .spawn()
+        .map_err(|e| format!("could not start the updater: {e}"))?;
+    std::thread::spawn(|| {
+        std::thread::sleep(std::time::Duration::from_millis(1500));
+        std::process::exit(0);
+    });
+    Ok(latest)
+}
+
+/// One-shot automatic update, run once shortly after each app start.
+fn auto_update_once(app: &App) {
+    match perform_update_install(app, true) {
+        Ok(v) => eprintln!("[update] updated to v{v}; restarting into the new version"),
+        Err(e) => {
+            if std::env::var("RELAX_DEBUG_UPDATE").is_ok() {
+                eprintln!("[update] auto-update skipped: {e}");
+            }
+        }
+    }
 }
 
 /// Owner setup is ONE value: the Supabase Project ID. The URL is derived (https://<id>.supabase.co).
@@ -1155,8 +1302,12 @@ fn search_cache_get(key: &str) -> Option<Vec<Track>> {
 
 fn search_cache_put(key: String, tracks: Vec<Track>) {
     if let Ok(mut map) = search_cache().lock() {
-        if map.len() > 300 { map.clear(); }
-        map.insert(key, (account::now_unix(), tracks));
+        let now = account::now_unix();
+        // Keep the cache useful for repeat/related searches without letting a
+        // long-running process retain hundreds of full result lists.
+        map.retain(|_, (at, _)| now - *at < 120);
+        if map.len() > 96 { map.clear(); }
+        map.insert(key, (now, tracks));
     }
 }
 
@@ -1177,44 +1328,174 @@ fn recommend_candidates_cache_get(key: &str) -> Option<Vec<Track>> {
 
 fn recommend_candidates_cache_put(key: String, tracks: Vec<Track>) {
     if let Ok(mut map) = recommend_candidates_cache().lock() {
-        if map.len() > 64 { map.clear(); }
-        map.insert(key, (account::now_unix(), tracks));
+        let now = account::now_unix();
+        map.retain(|_, (at, _)| now - *at < 120);
+        if map.len() > 16 { map.clear(); }
+        map.insert(key, (now, tracks));
     }
 }
 
 fn top_history_values(history: &[HistoryEntry], artists: bool, n: usize) -> Vec<String> {
+    // Thirty days is long enough to learn a catalog, short enough that an old
+    // accidental play stops generating searches months later.
+    let now = account::now_unix();
+    let half_life = 30.0 * 86400.0;
     let mut scores: std::collections::HashMap<String, f64> = std::collections::HashMap::new();
     for h in history {
-        let w = match h.action { Action::Like => 3.0, Action::Complete => 2.0, Action::Queue => 1.5, Action::Play => 1.0, Action::Skip => -1.0 };
-        let key = if artists { h.track.artist.trim().to_lowercase() } else { h.track.genre.trim().to_lowercase() };
-        if !key.is_empty() { *scores.entry(key).or_insert(0.0) += w; }
+        let age = (now - h.at_unix).max(0) as f64;
+        let decay = 0.5_f64.powf(age / half_life);
+        let base = match h.action {
+            Action::Like => 3.0,
+            Action::Complete => 2.0,
+            Action::Queue => 1.25,
+            Action::Play => 0.6,
+            Action::Skip => -2.0,
+        };
+        let key = if artists {
+            crate::model::norm(&h.track.artist)
+        } else {
+            h.track.genre.trim().to_lowercase()
+        };
+        if !key.is_empty() { *scores.entry(key).or_insert(0.0) += base * decay; }
     }
-    let mut v: Vec<(String, f64)> = scores.into_iter().filter(|(_, s)| *s > 0.0).collect();
-    v.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
-    v.into_iter().take(n).map(|(k, _)| k).collect()
+    let mut values: Vec<(String, f64)> = scores.into_iter().filter(|(_, score)| *score > 0.0).collect();
+    values.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal).then_with(|| a.0.cmp(&b.0)));
+    values.into_iter().take(n).map(|(key, _)| key).collect()
 }
 
-/// Taste-derived live-search queries: recent session artist first, then top artists/genres.
-/// Cold start (no history) falls back to broadly popular starter queries.
-fn taste_queries(history: &[HistoryEntry]) -> Vec<String> {
-    let artists = top_history_values(history, true, 3);
+#[derive(Clone, Debug)]
+struct RecommendQuery {
+    text: String,
+    artist: String,
+    genre: String,
+}
+
+impl RecommendQuery {
+    fn artist_query(artist: &str) -> Self {
+        Self { text: artist.trim().to_string(), artist: artist.trim().to_string(), genre: String::new() }
+    }
+
+    fn genre_query(genre: &str) -> Self {
+        let genre = genre.trim().to_string();
+        Self { text: format!("{genre} music"), artist: String::new(), genre }
+    }
+
+    fn artist_genre_query(artist: &str, genre: &str) -> Self {
+        Self {
+            text: format!("{} {}", artist.trim(), genre.trim()),
+            artist: artist.trim().to_string(),
+            genre: genre.trim().to_string(),
+        }
+    }
+}
+
+/// A structured candidate plan, rather than loose search strings. Keeping the
+/// intended artist/genre lets us reject provider results that drifted off-topic.
+fn recommend_query_plan(history: &[HistoryEntry], quiz_genres: &[String]) -> Vec<RecommendQuery> {
+    let artists = top_history_values(history, true, 4);
     let genres = top_history_values(history, false, 2);
-    let mut qs: Vec<String> = Vec::new();
+    let mut queries: Vec<RecommendQuery> = Vec::new();
+
     if let Some(last) = history.iter().rev().find(|h| matches!(h.action, Action::Play | Action::Complete | Action::Like | Action::Queue)) {
-        let a = last.track.artist.trim().to_string();
-        if !a.is_empty() { qs.push(a); }
+        let artist = last.track.artist.trim().to_string();
+        if !artist.is_empty() { queries.push(RecommendQuery::artist_query(&artist)); }
     }
-    for a in &artists { qs.push(a.clone()); }
-    if let (Some(a), Some(g)) = (artists.first(), genres.first()) { qs.push(format!("{a} {g}")); }
-    for g in &genres { qs.push(format!("{g} music")); }
-    if qs.is_empty() {
-        qs = vec!["popular music".to_string(), "lofi beats".to_string(), "classic rock".to_string(), "jazz essentials".to_string()];
+    for artist in &artists {
+        queries.push(RecommendQuery::artist_query(artist));
     }
-    qs.sort();
-    qs.dedup();
-    qs.retain(|q| q.trim().len() >= 2);
-    qs.truncate(6);
-    qs
+    if let (Some(artist), Some(genre)) = (artists.first(), genres.first()) {
+        queries.push(RecommendQuery::artist_genre_query(artist, genre));
+    }
+    for genre in &genres {
+        queries.push(RecommendQuery::genre_query(genre));
+    }
+    for genre in quiz_genres.iter().take(3) {
+        if !genre.trim().is_empty() { queries.push(RecommendQuery::genre_query(genre)); }
+    }
+    if queries.is_empty() {
+        queries = vec![
+            RecommendQuery::genre_query("pop"),
+            RecommendQuery::genre_query("lofi hip hop"),
+            RecommendQuery::genre_query("classic rock"),
+            RecommendQuery::genre_query("jazz"),
+        ];
+    }
+
+    let mut unique: Vec<RecommendQuery> = Vec::new();
+    let mut seen: Vec<String> = Vec::new();
+    for query in queries {
+        let key = query.text.trim().to_lowercase();
+        if key.len() < 2 || seen.contains(&key) { continue; }
+        seen.push(key);
+        unique.push(query);
+        if unique.len() >= 8 { break; }
+    }
+    unique
+}
+
+fn normalized_contains(haystack: &str, needle: &str) -> bool {
+    let haystack = crate::model::norm(haystack);
+    let needle = crate::model::norm(needle);
+    !haystack.is_empty() && !needle.is_empty()
+        && (haystack == needle || haystack.contains(&needle) || needle.contains(&haystack))
+}
+
+fn recommend_artist_matches(track: &Track, wanted_artist: &str) -> bool {
+    if wanted_artist.trim().is_empty() { return false; }
+    let candidate_artist = crate::model::norm(&track.artist);
+    let wanted = crate::model::norm(wanted_artist);
+    if !candidate_artist.is_empty() && !wanted.is_empty()
+        && (candidate_artist == wanted || candidate_artist.starts_with(&format!("{wanted} "))) {
+        return true;
+    }
+    if crate::model::similarity(&track.artist, wanted_artist) >= 0.72 { return true; }
+    // Some Archive/YouTube releases use a generic artist credit and put the real
+    // artist in the title. SoundCloud uploaders do this too routinely, so do not
+    // use the title fallback there: it admits covers, remixes, and mashups whose
+    // titles merely mention the requested artist.
+    let generic_artist = candidate_artist.is_empty()
+        || candidate_artist == "various artists"
+        || candidate_artist == "unknown"
+        || candidate_artist == "unknown artist";
+    generic_artist && track.provider != "soundcloud" && normalized_contains(&track.title, wanted_artist)
+        && (track.duration_ms > 0 || track.popularity >= 1000)
+}
+
+fn recommend_genre_matches(track: &Track, wanted_genre: &str) -> bool {
+    if wanted_genre.trim().is_empty() { return false; }
+    let track_cluster = smartrank::genre_cluster(&track.genre);
+    let wanted_cluster = smartrank::genre_cluster(wanted_genre);
+    if !track_cluster.is_empty() && track_cluster == wanted_cluster { return true; }
+    let track_genre = track.genre.trim().to_lowercase();
+    let wanted = wanted_genre.trim().to_lowercase();
+    !track_genre.is_empty() && (track_genre.contains(&wanted) || wanted.contains(&track_genre))
+}
+
+fn recommend_candidate_matches(track: &Track, query: &RecommendQuery) -> bool {
+    if track.provider == "demo" { return false; }
+    // An artist query must stay an artist query. Accepting any genre match here
+    // is how covers/remixes by other uploaders entered an artist's feed.
+    if !query.artist.is_empty() {
+        return recommend_artist_matches(track, &query.artist);
+    }
+    if !query.genre.is_empty() {
+        if recommend_genre_matches(track, &query.genre) { return true; }
+        // Providers often omit genre metadata. For a genre-only discovery search,
+        // a recognized YouTube/Archive result is reasonable; obscure
+        // metadata-free uploads are left to ordinary provider search.
+        return track.genre.trim().is_empty()
+            && matches!(track.provider.as_str(), "ytmusic" | "archive")
+            && track.popularity > 0;
+    }
+    true
+}
+
+fn local_recommend_candidate_matches(track: &Track, query: &RecommendQuery) -> bool {
+    if recommend_candidate_matches(track, query) { return true; }
+    let haystack = format!("{} {}", track.title, track.artist);
+    query.text.split_whitespace().any(|word| {
+        word.chars().filter(|c| c.is_alphanumeric()).count() > 2 && normalized_contains(&haystack, word)
+    })
 }
 
 fn mb_genre_cache() -> &'static std::sync::Mutex<std::collections::HashMap<String, (i64, Vec<String>)>> {
@@ -1232,7 +1513,7 @@ fn mb_genres_for_artist(artist: &str) -> Vec<String> {
         }
     }
     let url = format!("https://musicbrainz.org/ws/2/artist/?query=artist:{}&fmt=json&limit=1", crate::http::url_encode(artist));
-    let headers = vec![("User-Agent".to_string(), "Relax/0.1.1 (local music player; genre lookup)".to_string()), ("Accept".to_string(), "application/json".to_string())];
+    let headers = vec![("User-Agent".to_string(), "Relax/0.1.2 (local music player; genre lookup)".to_string()), ("Accept".to_string(), "application/json".to_string())];
     let mut genres: Vec<String> = Vec::new();
     if let Ok(resp) = crate::http::curl_get_with_timeout(&url, &headers, 5) {
         for marker in ["\"genres\":[", "\"tags\":["] {
@@ -1258,7 +1539,10 @@ fn mb_genres_for_artist(artist: &str) -> Vec<String> {
             }
         }
     }
-    if let Ok(mut map) = mb_genre_cache().lock() { map.insert(key, (now, genres.clone())); }
+    if let Ok(mut map) = mb_genre_cache().lock() {
+        if map.len() > 256 { map.clear(); }
+        map.insert(key, (now, genres.clone()));
+    }
     genres
 }
 
@@ -1341,6 +1625,10 @@ fn route(app: &App, method: &str, path: &str, query: &[(String, String)], body: 
             }
         }
         ("GET", "/api/update/check") => ok_json(update_check_json(&app, &q("repo").unwrap_or_default())),
+        ("POST", "/api/update/install") => match perform_update_install(&app, false) {
+            Ok(v) => ok_json(format!("{{{},{},{}}}", json::kb("ok", true), json::kb("started", true), json::kv("version", &v))),
+            Err(e) => ok_json(format!("{{{},{}}}", json::kb("ok", false), json::kv("error", &e))),
+        },
 
         // ---- search ----
         ("GET", "/api/search/lyrics") => {
@@ -1362,6 +1650,7 @@ fn route(app: &App, method: &str, path: &str, query: &[(String, String)], body: 
             let fetch_limit = if provider == "all" { (limit + offset).min(40) } else { (limit + offset).min(200) };
             let (provider_query, hint_artist, lang_hint) = clean_provider_query(&query_str);
             let mut already_paged = false;
+            let mut cacheable = true;
             let mut results: Vec<Track> = Vec::new();
             // 2-minute server-side result cache: repeated/related searches return instantly.
             let cache_key = format!("{provider}|{}|{fetch_limit}|{offset}", provider_query.to_lowercase());
@@ -1425,7 +1714,9 @@ fn route(app: &App, method: &str, path: &str, query: &[(String, String)], body: 
                 s
             };
             let sort_scored = |list: &mut Vec<Track>| {
-                if !tokens.is_empty() { list.sort_by(|a, b| relevance_score(b).cmp(&relevance_score(a))); }
+                // Score each track once (cached key) instead of recomputing all
+                // token allocations on every sort comparison.
+                if !tokens.is_empty() { list.sort_by_cached_key(|t| std::cmp::Reverse(relevance_score(t))); }
             };
             if from_cache {} else if provider == "lyrics" {
                 // Find-by-lyrics: identify the song from the lyric line, then resolve it to playable tracks.
@@ -1451,22 +1742,39 @@ fn route(app: &App, method: &str, path: &str, query: &[(String, String)], body: 
                                 "soundcloud" => provider::SoundCloudProvider::new().search_paged(&q2, fetch_limit, 0),
                                 "archive" => provider::ArchiveProvider::new().search(&q2, fetch_limit),
                                 "podcast" => provider::PodcastProvider::new().search(&q2, fetch_limit),
-                                _ => provider::YouTubeMusicProvider::new().search_paged(&q2, fetch_limit, 0),
+                                // Fast trait search (parallel mirrors + Innertube): the
+                                // paged path's sequential page-walk + popularity merge
+                                // often blew the 8s All-sources group deadline and
+                                // silently dropped YouTube Music from the page.
+                                _ => provider::YouTubeMusicProvider::new().search(&q2, fetch_limit.min(20)),
                             };
                             let _ = tx.send((pid.to_string(), v));
                         });
                     }
                     drop(tx);
-                    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(8);
+                    // Hard cap 7s (only reached when YouTube/SoundCloud are
+                    // missing). Once both fast music sources have landed,
+                    // remaining groups only get a short grace window — a slow
+                    // Archive/podcast must not pin the whole search when the
+                    // music results are already ready.
+                    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(7);
                     let mut by_provider: std::collections::HashMap<String, Vec<Track>> = std::collections::HashMap::new();
+                    let mut grace_deadline: Option<std::time::Instant> = None;
                     while by_provider.len() < 5 {
-                        let remain = deadline.saturating_duration_since(std::time::Instant::now());
+                        let effective = grace_deadline.map(|g| g.min(deadline)).unwrap_or(deadline);
+                        let remain = effective.saturating_duration_since(std::time::Instant::now());
                         if remain.is_zero() { break; }
                         match rx.recv_timeout(remain) {
-                            Ok((id, tracks)) => { by_provider.insert(id, tracks); }
+                            Ok((id, tracks)) => {
+                                by_provider.insert(id, tracks);
+                                if by_provider.contains_key("ytmusic") && by_provider.contains_key("soundcloud") && grace_deadline.is_none() {
+                                    grace_deadline = Some(std::time::Instant::now() + std::time::Duration::from_millis(2500));
+                                }
+                            }
                             Err(_) => break,
                         }
                     }
+                    if by_provider.len() < 5 { cacheable = false; } // a group timed out: don't cache a partial page
                     for pid in ["spotify", "soundcloud", "archive", "podcast", "ytmusic"] {
                         groups.push(by_provider.remove(pid).unwrap_or_default());
                     }
@@ -1533,7 +1841,9 @@ fn route(app: &App, method: &str, path: &str, query: &[(String, String)], body: 
             } else if let Some(p) = app.registry.get(&provider) {
                 results = p.search(&provider_query, fetch_limit);
             }
-            if !from_cache { search_cache_put(cache_key, results.clone()); }
+            // Never cache an empty/partial page: a transient mirror outage would
+            // otherwise stick for the full TTL and look like a permanent glitch.
+            if !from_cache && cacheable && !results.is_empty() { search_cache_put(cache_key, results.clone()); }
             // REAL No-Ad mode: hide ad-supported sources everywhere (search + the UI that consumes it).
             let no_ad = q("no_ad").map(|v| v == "1" || v == "true").unwrap_or_else(|| app.settings.lock().unwrap().no_ad_mode);
             if no_ad { results.retain(|t| t.ad_free); }
@@ -1559,19 +1869,25 @@ fn route(app: &App, method: &str, path: &str, query: &[(String, String)], body: 
             let weights = app.settings.lock().unwrap().weights;
 
             let _ = auto_routing; // dedup merging already routes each song to its best source; per-candidate live searches were the old slowness
-            let history = load_history(&app.history_path);
-            let mut candidates: Vec<Track> = app.registry.search_all("", 20);
-            // Include only the most recent unique history tracks as candidates (cap 12):
-            // dumping the whole history/download library into the pool drowned fresh finds.
+            // Bounded recent taste window: affinity decays with age anyway, and
+            // this keeps recommend-path memory flat for very long histories.
+            let history = load_history_recent(&app.history_path, 8000);
+            // No generic empty-query pool: it added arbitrary catalog items that
+            // looked personalized only because the ranker invented a reason.
+            let mut candidates: Vec<Track> = Vec::new();
+            // Recent positive history remains available for familiar picks and for
+            // local files that may not be rediscovered by search. A recording whose
+            // latest known action is a skip is not offered back immediately.
             {
                 let mut seen_keys: Vec<String> = Vec::new();
                 for h in history.iter().rev() {
                     let k = h.track.dedup_key();
-                    if !seen_keys.contains(&k) {
-                        seen_keys.push(k);
+                    if seen_keys.contains(&k) { continue; }
+                    seen_keys.push(k);
+                    if h.action != Action::Skip && h.track.provider != "demo" {
                         candidates.push(h.track.clone());
-                        if seen_keys.len() >= 12 { break; }
                     }
+                    if candidates.len() >= 16 { break; }
                 }
             }
 
@@ -1584,41 +1900,96 @@ fn route(app: &App, method: &str, path: &str, query: &[(String, String)], body: 
                 std::thread::spawn(move || musicbrainz_genres_for_artists(&arts))
             };
             {
-                let mut queries = taste_queries(&history);
-                for g in quiz_genres.iter().take(3) {
-                    let qq = format!("{g} music");
-                    if !queries.contains(&qq) { queries.push(qq); }
-                }
+                let queries = recommend_query_plan(&history, &quiz_genres);
                 let local_dir = { let s = app.settings.lock().unwrap(); if s.local_music_dir.trim().is_empty() { std::env::var("RELAX_MUSIC").unwrap_or_else(|_| "music".into()) } else { s.local_music_dir.clone() } };
-                for q in &queries { candidates.extend(provider::LocalProvider::new(&local_dir).search(q, 10)); }
-                let cand_key = format!("{}|{}", queries.join("|"), local_dir);
+                let local_provider = provider::LocalProvider::new(&local_dir);
+                for query in &queries {
+                    for track in local_provider.search(&query.text, 8) {
+                        if local_recommend_candidate_matches(&track, query) {
+                            candidates.push(track);
+                        }
+                    }
+                }
+
+                let query_key: Vec<String> = queries.iter().map(|query| query.text.clone()).collect();
+                let cand_key = format!("v2|{}|{}", query_key.join("|"), local_dir);
                 if let Some(mut hit) = recommend_candidates_cache_get(&cand_key) {
                     candidates.append(&mut hit);
                 } else {
-                    let mut fetched: Vec<Track> = Vec::new();
-                    let (tx, rx) = std::sync::mpsc::channel::<Vec<Track>>();
-                    for q in &queries {
-                        for pid in ["archive", "soundcloud", "ytmusic"] {
+                    // Slot results by query/provider so thread completion order does
+                    // not make the same feed jump around between loads.
+                    let mut jobs: Vec<(usize, String, usize)> = Vec::new();
+                    for (query_idx, query) in queries.iter().enumerate() {
+                        // SoundCloud is valuable for a named artist, but generic
+                        // genre searches there are dominated by DJ mixes and sets.
+                        let provider_ids: &[&str] = if query.artist.is_empty() {
+                            &["ytmusic", "archive"]
+                        } else {
+                            &["ytmusic", "soundcloud", "archive"]
+                        };
+                        for pid in provider_ids {
+                            jobs.push((query_idx, pid.to_string(), jobs.len()));
+                        }
+                    }
+                    let mut grouped: Vec<Vec<Track>> = vec![Vec::new(); jobs.len()];
+                    let (tx, rx) = std::sync::mpsc::channel::<(usize, Vec<Track>)>();
+                    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(6);
+                    {
+                        // Bounded worker pool: at most 8 provider searches (and
+                        // therefore ~8 curl children) run at once, instead of one
+                        // thread+curl per job. Results are slotted deterministically,
+                        // and workers stop taking new jobs after the deadline.
+                        let jobs_p = Arc::new(jobs.clone());
+                        let queries_p = Arc::new(queries.clone());
+                        let next_job = Arc::new(Mutex::new(0usize));
+                        let worker_count = jobs_p.len().min(8);
+                        for _ in 0..worker_count {
+                            let jobs = Arc::clone(&jobs_p);
+                            let queries = Arc::clone(&queries_p);
+                            let next_job = Arc::clone(&next_job);
                             let tx = tx.clone();
-                            let q2 = q.clone();
-                            std::thread::spawn(move || {
-                                let v = match pid {
-                                    "archive" => provider::ArchiveProvider::new().search(&q2, 12),
-                                    "soundcloud" => provider::SoundCloudProvider::new().search(&q2, 12),
-                                    _ => provider::YouTubeMusicProvider::new().search(&q2, 12),
-                                };
-                                let _ = tx.send(v);
+                            let _ = std::thread::Builder::new().stack_size(512 * 1024).spawn(move || {
+                                loop {
+                                    if std::time::Instant::now() >= deadline { break; }
+                                    let job = {
+                                        let mut next = next_job.lock().unwrap();
+                                        if *next >= jobs.len() { break; }
+                                        let job = jobs[*next].clone();
+                                        *next += 1;
+                                        job
+                                    };
+                                    let (query_idx, pid, slot) = job;
+                                    let query = &queries[query_idx];
+                                    let result_limit = if query.artist.is_empty() { 10 } else { 12 };
+                                    let v = match pid.as_str() {
+                                        "archive" => provider::ArchiveProvider::new().search(&query.text, result_limit),
+                                        "soundcloud" => provider::SoundCloudProvider::new().search(&query.text, result_limit),
+                                        _ => provider::YouTubeMusicProvider::new().search(&query.text, result_limit),
+                                    };
+                                    if tx.send((slot, v)).is_err() { break; }
+                                }
                             });
                         }
                     }
                     drop(tx);
-                    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(6);
                     loop {
                         let remain = deadline.saturating_duration_since(std::time::Instant::now());
                         if remain.is_zero() { break; }
                         match rx.recv_timeout(remain) {
-                            Ok(mut v) => fetched.append(&mut v),
+                            Ok((slot, tracks)) => {
+                                if let Some(bucket) = grouped.get_mut(slot) { *bucket = tracks; }
+                            }
                             Err(_) => break,
+                        }
+                    }
+
+                    let mut fetched: Vec<Track> = Vec::new();
+                    for (job_idx, (query_idx, _, _)) in jobs.iter().enumerate() {
+                        let query = &queries[*query_idx];
+                        for track in grouped[job_idx].drain(..) {
+                            if recommend_candidate_matches(&track, query) {
+                                fetched.push(track);
+                            }
                         }
                     }
                     recommend_candidates_cache_put(cand_key, fetched.clone());
@@ -2375,45 +2746,8 @@ fn track_from_form(f: &dyn Fn(&str) -> String) -> Track {
     }
 }
 
-/// Fetch raw stream bytes for a download, honestly gated. Only cacheable sources. No ripping.
-fn fetch_stream_bytes(app: &App, provider: &str, id: &str, _title: &str, cache_allowed: bool) -> Result<(Vec<u8>, String), String> {
-    if !cache_allowed { return Err("not cacheable: source doesn't permit downloads/caching (honest; no ripping/piracy)".into()); }
-    match provider {
-        "demo" => Ok((wav::demo_wav_hq(id, 6.0), "wav".to_string())),
-        "local" => {
-            let p = safe_local_stream(id).ok_or_else(|| "cannot read local file (missing or unsupported type)".to_string())?;
-            let bytes = std::fs::read(&p).map_err(|e| format!("cannot read local file: {e}"))?;
-            let ext = p.extension().and_then(|e| e.to_str()).unwrap_or("bin").to_lowercase();
-            Ok((bytes, ext))
-        }
-        "archive" => {
-            // Internet Archive publishes these files directly (PD/CC). Download the file itself; no ripping.
-            let reg = app.registry.get("archive").ok_or_else(|| "archive provider unavailable".to_string())?;
-            let st = reg.resolve_stream(id, false).map_err(|e| e.to_string())?;
-            let bytes = crate::http::curl_get_bytes_follow(&st.url)?;
-            if bytes.is_empty() { return Err("Internet Archive returned no audio bytes".into()); }
-            let path_only = st.url.split('?').next().unwrap_or("");
-            let lower = path_only.to_lowercase();
-            let ext = ["mp3", "ogg", "oga", "m4a", "flac", "wav"].iter().find(|e| lower.ends_with(&format!(".{e}"))).map(|e| (*e).to_string()).unwrap_or_else(|| "mp3".to_string());
-            Ok((bytes, ext))
-        }
-        "podcast" => {
-            // Episodes are the publishers' own public RSS MP3s — downloading them is normal podcasting.
-            let reg = app.registry.get("podcast").ok_or_else(|| "podcast provider unavailable".to_string())?;
-            let st = reg.resolve_stream(id, false).map_err(|e| e.to_string())?;
-            let bytes = crate::http::curl_get_bytes_follow(&st.url)?;
-            if bytes.is_empty() { return Err("Podcast server returned no audio bytes".into()); }
-            let path_only = st.url.split('?').next().unwrap_or("");
-            let lower = path_only.to_lowercase();
-            let ext = ["mp3", "m4a", "ogg", "opus", "aac"].iter().find(|e| lower.ends_with(&format!(".{e}"))).map(|e| (*e).to_string()).unwrap_or_else(|| "mp3".to_string());
-            Ok((bytes, ext))
-        }
-        _ => Err(format!("provider '{provider}' can't be downloaded here; only demo, local files you own, Internet Archive (PD/CC), and podcast episodes are supported; no ripping.")),
-    }
-}
-
-/// Streaming variant of fetch_stream_bytes: writes straight to disk (curl -o / fs::copy),
-/// so multi-hundred-MB episodes never sit in this process's RAM. Returns the file extension.
+/// Downloads always stream straight to disk (curl -o / fs::copy) so
+/// multi-hundred-MB episodes never sit in this process's RAM. Returns the file extension.
 fn fetch_stream_to_path(app: &App, provider: &str, id: &str, cache_allowed: bool, dest: &std::path::Path) -> Result<String, String> {
     if !cache_allowed { return Err("not cacheable: source doesn't permit downloads/caching (honest; no ripping/piracy)".into()); }
     match provider {
@@ -2456,23 +2790,45 @@ fn append_history(path: &PathBuf, track: &Track, action: Action, at: i64) {
 
 fn clean_tsv(s: &str) -> String { s.replace(['\t', '\n', '\r'], " ") }
 
+fn parse_history_line(line: &str) -> Option<HistoryEntry> {
+    let cols: Vec<&str> = line.split('\t').collect();
+    if cols.len() < 7 { return None; }
+    let at = cols[0].parse::<i64>().unwrap_or(0);
+    let action = match cols[1] { "like" => Action::Like, "skip" => Action::Skip, "complete" => Action::Complete, "queue" => Action::Queue, _ => Action::Play };
+    let track = Track {
+        id: cols[3].into(), title: cols[4].into(), artist: cols[5].into(), album: String::new(), genre: cols[6].into(),
+        duration_ms: 0, isrc: String::new(), provider: cols[2].into(), source: cols[2].into(),
+        ad_free: false, cache_allowed: false, quality_options: vec![PlaybackQuality::Lossy320], art_url: String::new(), popularity: 0,
+    };
+    Some(HistoryEntry { track, action, at_unix: at })
+}
+
 fn load_history(path: &PathBuf) -> Vec<HistoryEntry> {
+    // Streamed line-by-line: the whole history file is never held as one String.
     let mut out = Vec::new();
-    if let Ok(text) = std::fs::read_to_string(path) {
-        for line in text.lines() {
-            let cols: Vec<&str> = line.split('\t').collect();
-            if cols.len() < 7 { continue; }
-            let at = cols[0].parse::<i64>().unwrap_or(0);
-            let action = match cols[1] { "like" => Action::Like, "skip" => Action::Skip, "complete" => Action::Complete, "queue" => Action::Queue, _ => Action::Play };
-            let track = Track {
-                id: cols[3].into(), title: cols[4].into(), artist: cols[5].into(), album: String::new(), genre: cols[6].into(),
-                duration_ms: 0, isrc: String::new(), provider: cols[2].into(), source: cols[2].into(),
-                ad_free: false, cache_allowed: false, quality_options: vec![PlaybackQuality::Lossy320], art_url: String::new(), popularity: 0,
-            };
-            out.push(HistoryEntry { track, action, at_unix: at });
+    if let Ok(file) = std::fs::File::open(path) {
+        for line in BufReader::new(file).lines().map_while(Result::ok) {
+            if let Some(entry) = parse_history_line(&line) { out.push(entry); }
         }
     }
     out
+}
+
+/// Most-recent N history events, streamed through a bounded ring buffer.
+/// Recommendations only need recent taste (affinity decays anyway), so a huge
+/// long-lived history file cannot inflate recommend-path RAM without bound.
+fn load_history_recent(path: &PathBuf, limit: usize) -> Vec<HistoryEntry> {
+    if limit == 0 { return Vec::new(); }
+    let mut out: std::collections::VecDeque<HistoryEntry> = std::collections::VecDeque::new();
+    if let Ok(file) = std::fs::File::open(path) {
+        for line in BufReader::new(file).lines().map_while(Result::ok) {
+            if let Some(entry) = parse_history_line(&line) {
+                out.push_back(entry);
+                if out.len() > limit { out.pop_front(); }
+            }
+        }
+    }
+    out.into_iter().collect()
 }
 
 const FAQ: &str = r#"Relax TM - FAQ (honest answers)

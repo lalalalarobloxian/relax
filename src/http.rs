@@ -25,13 +25,6 @@ pub fn curl_get_follow(url: &str) -> Result<String, String> {
     run(c)
 }
 
-/// Follow redirects and return raw bytes (for downloading openly-licensed audio files).
-pub fn curl_get_bytes_follow(url: &str) -> Result<Vec<u8>, String> {
-    let mut c = Command::new(curl_bin());
-    c.arg("-sfL").arg("--max-time").arg("120").arg(url);
-    run_bytes(c)
-}
-
 /// Probe a URL with a 1-byte range request; returns the final HTTP status (200/206 = servable).
 /// Used to skip Archive files whose node refuses playback (401/403) and try the next candidate.
 pub fn curl_probe_range(url: &str) -> Result<u16, String> {
@@ -145,28 +138,30 @@ fn download_chunks(url: &str, dest: &str, size: u64, threads: usize) -> Result<(
 }
 
 pub fn curl_post(url: &str, headers: &[(String, String)], body: &str, content_type: &str) -> Result<String, String> {
+    curl_post_with_timeout(url, headers, body, content_type, 15)
+}
+
+pub fn curl_post_with_timeout(url: &str, headers: &[(String, String)], body: &str, content_type: &str, secs: u64) -> Result<String, String> {
+    let secs_s = secs.to_string();
     let mut c = Command::new(curl_bin());
-    c.arg("-sS").arg("--max-time").arg("15").arg("-X").arg("POST").arg(url);
+    c.arg("-sS").arg("--max-time").arg(&secs_s).arg("-X").arg("POST").arg(url);
     for (k, v) in headers { c.arg("-H").arg(format!("{k}: {v}")); }
     c.arg("-H").arg(format!("Content-Type: {content_type}")).arg("--data").arg(body);
     run(c)
 }
 
-fn run_bytes(mut c: Command) -> Result<Vec<u8>, String> {
-    match c.output() {
-        Ok(o) => {
-            if o.status.success() { Ok(o.stdout) } else { Err(format!("curl failed: {}", String::from_utf8_lossy(&o.stderr))) }
-        }
-        Err(e) => Err(format!("could not run curl (is curl installed?): {e}")),
-    }
-}
-
 fn run(mut c: Command) -> Result<String, String> {
     match c.output() {
         Ok(o) => {
-            let out = String::from_utf8_lossy(&o.stdout).to_string();
-            let err = String::from_utf8_lossy(&o.stderr).to_string();
-            if o.status.success() { Ok(out) } else { Err(format!("curl failed: {}", if err.is_empty() { out } else { err })) }
+            // Move the captured bytes into the String when they are valid UTF-8
+            // (the common case) instead of copying through a lossy Cow first.
+            let out = String::from_utf8(o.stdout).unwrap_or_else(|e| String::from_utf8_lossy(&e.into_bytes()).into_owned());
+            if o.status.success() {
+                Ok(out)
+            } else {
+                let err = String::from_utf8_lossy(&o.stderr).into_owned();
+                Err(format!("curl failed: {}", if err.is_empty() { out } else { err }))
+            }
         }
         Err(e) => Err(format!("could not run curl (is curl installed?): {e}")),
     }

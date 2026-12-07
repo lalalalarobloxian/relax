@@ -353,14 +353,27 @@ fn sc_public_client_id(force_refresh: bool) -> Option<String> {
     if let Ok(g) = sc_public_client_id_cache().lock() {
         if let Some((id, at)) = &*g {
             if !force_refresh && now - *at < 600 { return Some(id.clone()); }
-            if force_refresh && now - *at < 30 { return Some(id.clone()); }
+            if force_refresh && now - *at < 10 { return Some(id.clone()); }
         }
     }
     let headers = vec![("User-Agent".to_string(), SC_USER_AGENT.to_string())];
-    let html = crate::http::curl_get_with_timeout("https://soundcloud.com/", &headers, 6).ok()?;
-    let id = extract_sc_client_id(&html)?;
+    // Desktop hydration first, mobile web as fallback: extraction failures on
+    // one host (markup changes, bot walls) used to blank SoundCloud entirely.
+    let mut found: Option<String> = None;
+    for url in ["https://soundcloud.com/", "https://m.soundcloud.com/"] {
+        if let Ok(html) = crate::http::curl_get_with_timeout(url, &headers, 5) {
+            if let Some(id) = extract_sc_client_id(&html) { found = Some(id); break; }
+        }
+    }
+    let id = found?;
     if let Ok(mut g) = sc_public_client_id_cache().lock() { *g = Some((id.clone(), now)); }
     Some(id)
+}
+
+/// Warm the public client_id cache in the background at startup so the first
+/// SoundCloud search of a session doesn't pay a homepage fetch.
+pub fn sc_prewarm_public_client_id() {
+    let _ = sc_public_client_id(false);
 }
 
 fn sc_headers_with_oauth() -> Vec<(String, String)> {
@@ -502,7 +515,7 @@ fn sc_resolve_stream(track_id: &str, max_quality: bool) -> Result<Stream, Provid
     let mut saw_track = false;
     for cid in &cids {
         let url = format!("https://api-v2.soundcloud.com/tracks/{}?client_id={}", crate::http::url_encode(track_id), crate::http::url_encode(cid));
-        let resp = match crate::http::curl_get_with_timeout(&url, &sc_headers_with_oauth(), 8) {
+        let resp = match crate::http::curl_get_with_timeout(&url, &sc_headers_with_oauth(), 5) {
             Ok(r) => r,
             Err(_) => continue,
         };
@@ -521,11 +534,14 @@ fn sc_resolve_stream(track_id: &str, max_quality: bool) -> Result<Stream, Provid
             if t.protocol != "progressive" { continue; } // <audio> cannot play HLS reliably; progressive only.
             any_progressive = true;
             let target = sc_append_params(&t.url, cid, &auth);
-            if let Ok(resolved) = crate::http::curl_get_with_timeout(&target, &sc_headers_with_oauth(), 8) {
+            if let Ok(resolved) = crate::http::curl_get_with_timeout(&target, &sc_headers_with_oauth(), 5) {
                 if let Some(media_url) = crate::json::json_str(&resolved, "url") {
                     if !media_url.trim().is_empty() {
                         if let Ok(mut map) = sc_stream_cache().lock() {
-                            map.insert(track_id.to_string(), (media_url.clone(), t.preset.clone(), crate::account::now_unix() + 900));
+                            let now = crate::account::now_unix();
+                            map.retain(|_, (_, _, exp)| *exp > now);
+                            if map.len() > 512 { map.clear(); }
+                            map.insert(track_id.to_string(), (media_url.clone(), t.preset.clone(), now + 900));
                         }
                         let quality = if t.preset.contains("aac") || t.preset.contains("mp3") { PlaybackQuality::Lossy320 } else { PlaybackQuality::Lossy160 };
                         return Ok(Stream { url: media_url, quality, ad_free: false, cache_allowed: false, note: "SoundCloud progressive transcoding resolved via api-v2 (track_authorization); provider permission + network required; not cacheable; preview/restricted tracks are not playable this way; not affiliated".into() });
@@ -550,6 +566,7 @@ impl SoundCloudProvider {
         let mut collected: Vec<Track> = Vec::new();
         let mut cid_opt = sc_public_client_id(false);
         let mut refreshed = false;
+        let mut retried_same_cid = false;
         let mut page_off = offset;
         while collected.len() < limit && page_off < offset + limit {
             let cid = match cid_opt.clone() { Some(c) => c, None => break };
@@ -566,6 +583,12 @@ impl SoundCloudProvider {
                     if let Some(new_cid) = sc_public_client_id(true) {
                         if new_cid != cid { cid_opt = Some(new_cid); continue; }
                     }
+                }
+                // Same client_id but likely a transient 429: brief pause, one retry.
+                if !retried_same_cid {
+                    retried_same_cid = true;
+                    std::thread::sleep(std::time::Duration::from_millis(350));
+                    continue;
                 }
                 break;
             }
@@ -786,15 +809,22 @@ impl MusicProvider for ArchiveProvider {
         // hang a search for minutes when archive.org is slow or a query matches nothing.
         {
             let (tx, rx) = std::sync::mpsc::channel::<(usize, Vec<Track>)>();
-            for (idx, q) in queries.iter().enumerate() {
+            // Cap concurrent variant requests: 8 parallel hits on archive.org
+            // routinely slowed/timed out every variant. The preferred queries
+            // plus the broadest fallback cover the useful rescues.
+            let mut spawn_idx: Vec<usize> = vec![0, 1, 2, queries.len() - 1];
+            spawn_idx.sort_unstable();
+            spawn_idx.dedup();
+            spawn_idx.retain(|i| *i < queries.len());
+            for idx in spawn_idx {
                 let tx = tx.clone();
                 let url = format!(
                     "https://archive.org/advancedsearch.php?q={}&fl[]=identifier&fl[]=title&fl[]=creator&fl[]=downloads&rows={}&page=1&output=json",
-                    crate::http::url_encode(q),
+                    crate::http::url_encode(&queries[idx]),
                     limit.min(200)
                 );
                 std::thread::spawn(move || {
-                    let v = match crate::http::curl_get_with_timeout(&url, &[], 6) {
+                    let v = match crate::http::curl_get_with_timeout(&url, &[], 4) {
                         Ok(resp) => parse_archive_docs(&resp, limit),
                         Err(_) => Vec::new(),
                     };
@@ -802,13 +832,27 @@ impl MusicProvider for ArchiveProvider {
                 });
             }
             drop(tx);
-            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(8);
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(6);
             let mut got: std::collections::HashMap<usize, Vec<Track>> = std::collections::HashMap::new();
+            // Early exit: the preferred (idx 0) query answering is enough, and
+            // the first non-empty variant only gets a short grace window for it.
+            // archive.org is intermittently very slow; waiting for every variant
+            // thread used to pin searches at the full deadline even with usable
+            // results already in hand.
+            let mut grace_deadline: Option<std::time::Instant> = None;
             loop {
-                let remain = deadline.saturating_duration_since(std::time::Instant::now());
+                let effective = grace_deadline.map(|g| g.min(deadline)).unwrap_or(deadline);
+                let remain = effective.saturating_duration_since(std::time::Instant::now());
                 if remain.is_zero() { break; }
                 match rx.recv_timeout(remain) {
-                    Ok((idx, v)) => { got.insert(idx, v); }
+                    Ok((idx, v)) => {
+                        let nonempty = !v.is_empty();
+                        got.insert(idx, v);
+                        if idx == 0 && nonempty { break; }
+                        if nonempty && grace_deadline.is_none() {
+                            grace_deadline = Some(std::time::Instant::now() + std::time::Duration::from_millis(1200));
+                        }
+                    }
                     Err(_) => break,
                 }
             }
@@ -845,7 +889,10 @@ impl MusicProvider for ArchiveProvider {
                     let meta_url = format!("https://archive.org/metadata/{}", crate::http::url_encode(track_id));
                     let meta = crate::http::curl_get_with_timeout(&meta_url, &[], 6).map_err(ProviderError::Unavailable)?;
                     let c = archive_candidates(&meta);
-                    if let Ok(mut map) = archive_candidates_cache().lock() { map.insert(track_id.to_string(), c.clone()); }
+                    if let Ok(mut map) = archive_candidates_cache().lock() {
+                        if map.len() > 1024 { map.clear(); }
+                        map.insert(track_id.to_string(), c.clone());
+                    }
                     c
                 }
             }
@@ -860,7 +907,10 @@ impl MusicProvider for ArchiveProvider {
         let file = candidates[0].clone();
         let is_lossless = file.to_lowercase().ends_with(".flac") || file.to_lowercase().ends_with(".wav");
         let url = format!("https://archive.org/download/{}/{}", crate::http::url_encode(track_id), crate::http::url_encode(&file));
-        if let Ok(mut map) = archive_url_cache().lock() { map.insert(cache_key.clone(), url.clone()); }
+        if let Ok(mut map) = archive_url_cache().lock() {
+            if map.len() > 1024 { map.clear(); }
+            map.insert(cache_key.clone(), url.clone());
+        }
         Ok(Stream {
             url,
             quality: if is_lossless { PlaybackQuality::Lossless } else { PlaybackQuality::Lossy320 },
@@ -956,14 +1006,15 @@ impl YouTubeMusicProvider {
         if query.trim().is_empty() || limit == 0 { return Vec::new(); }
         if offset == 0 && limit <= 20 { return MusicProvider::search(self, query, limit); }
         let want = limit + offset;
+        let started = std::time::Instant::now();
         let mut out: Vec<Track> = Vec::new();
         let mut token: Option<String> = None;
-        for _page in 0..4 {
+        for _page in 0..3 {
             if out.len() >= want { break; }
             let mut url = format!("https://api.piped.private.coffee/search?q={}&filter=music_songs", crate::http::url_encode(query));
             if let Some(t) = &token { url.push_str(&format!("&nextpage={}", crate::http::url_encode(t))); }
             let debug = std::env::var("RELAX_DEBUG_SEARCH").is_ok();
-            let resp = match crate::http::curl_get_with_timeout(&url, &[("User-Agent".to_string(), "Mozilla/5.0".to_string())], 6) {
+            let resp = match crate::http::curl_get_with_timeout(&url, &[("User-Agent".to_string(), "Mozilla/5.0".to_string())], 5) {
                 Ok(r) => r,
                 Err(e) => {
                     if debug { eprintln!("[yt-paged] page={_page} curl_err={e} url_len={}", url.len()); }
@@ -998,7 +1049,7 @@ impl YouTubeMusicProvider {
                 });
             }
             drop(tx);
-            let vdeadline = std::time::Instant::now() + std::time::Duration::from_millis(2500);
+            let vdeadline = std::time::Instant::now() + std::time::Duration::from_millis(1800);
             loop {
                 if out.len() >= want { break; }
                 let remain = vdeadline.saturating_duration_since(std::time::Instant::now());
@@ -1016,9 +1067,9 @@ impl YouTubeMusicProvider {
         }
         if !out.is_empty() {
             // Best-effort popularity merge from the videos first page (quick, cached by search cache upstream).
-            if out.iter().all(|t| t.popularity == 0) {
+            if out.iter().all(|t| t.popularity == 0) && started.elapsed() < std::time::Duration::from_secs(4) {
                 let vurl = format!("https://api.piped.private.coffee/search?q={}&filter=videos", crate::http::url_encode(query));
-                if let Ok(resp) = crate::http::curl_get_with_timeout(&vurl, &[("User-Agent".to_string(), "Mozilla/5.0".to_string())], 6) {
+                if let Ok(resp) = crate::http::curl_get_with_timeout(&vurl, &[("User-Agent".to_string(), "Mozilla/5.0".to_string())], 3) {
                     let vids = parse_piped_results(&resp, 30);
                     for t in out.iter_mut() {
                         if t.popularity == 0 {
@@ -1088,6 +1139,9 @@ impl MusicProvider for YouTubeMusicProvider {
         // playback stays on YouTube's official embed): public Piped mirrors (music_songs
         // first — clean song results; then videos), then YouTube Music's own web search.
         // One dead mirror can no longer stall or empty the whole search.
+        // One retry round on fast failures (429/refused) covers transient mirror glitches.
+        for _attempt in 0..2 {
+        let attempt_started = std::time::Instant::now();
         {
             let (tx, rx) = std::sync::mpsc::channel::<(u8, Vec<Track>)>();
             let mut jobs: Vec<(u8, String, String)> = vec![
@@ -1112,23 +1166,39 @@ impl MusicProvider for YouTubeMusicProvider {
                 });
             }
             drop(tx);
-            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(7);
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(6);
             let mut got: Vec<(u8, Vec<Track>)> = Vec::new();
             let mut grace: Option<std::time::Instant> = None;
+            // Race semantics: the first *usable* answer wins. Previously a hung
+            // mirror kept the loop waiting until the full deadline even after
+            // Innertube had already returned good results — the main source of
+            // intermittent multi-second YouTube searches.
             while got.len() < total {
                 let effective = grace.map(|g| g.min(deadline)).unwrap_or(deadline);
                 let remain = effective.saturating_duration_since(std::time::Instant::now());
                 if remain.is_zero() { break; }
                 match rx.recv_timeout(remain) {
                     Ok((prio, v)) => {
-                        let best = prio == 0 && !v.is_empty();
+                        let nonempty = !v.is_empty();
                         got.push((prio, v));
-                        if best && grace.is_none() {
-                            // music_songs has no view counts — give the parallel videos
-                            // attempt a short grace window to arrive so popularity can merge in.
-                            grace = Some(std::time::Instant::now() + std::time::Duration::from_millis(2500));
+                        if nonempty {
+                            if prio == 0 {
+                                // Preferred results: brief grace for the videos
+                                // attempt so view counts can merge in.
+                                if got.iter().any(|(p, _)| *p == 1) { break; }
+                                if grace.is_none() { grace = Some(std::time::Instant::now() + std::time::Duration::from_millis(800)); }
+                            } else if prio == 2 {
+                                // Innertube answered: return it now unless the
+                                // cleaner music_songs result is already here.
+                                let have_songs = got.iter().any(|(p, songs)| *p == 0 && !songs.is_empty());
+                                if !have_songs { break; }
+                                if got.iter().any(|(p, _)| *p == 1) { break; }
+                                if grace.is_none() { grace = Some(std::time::Instant::now() + std::time::Duration::from_millis(800)); }
+                            } else if grace.is_none() {
+                                // Videos-only so far: brief grace for a better source.
+                                grace = Some(std::time::Instant::now() + std::time::Duration::from_millis(800));
+                            }
                         }
-                        if got.iter().any(|(p, _)| *p == 0) && got.iter().any(|(p, _)| *p == 1) { break; }
                     }
                     Err(_) => break,
                 }
@@ -1161,6 +1231,9 @@ impl MusicProvider for YouTubeMusicProvider {
                 if !v.is_empty() { return v; }
             }
         }
+        if _attempt == 0 && attempt_started.elapsed() < std::time::Duration::from_millis(3500) { continue; }
+        break;
+        }
         Vec::new()
     }
     fn resolve_stream(&self, track_id: &str, _max_quality: bool) -> Result<Stream, ProviderError> {
@@ -1168,7 +1241,7 @@ impl MusicProvider for YouTubeMusicProvider {
         let valid = !vid.is_empty() && vid.len() <= 20 && vid.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
         if !valid { return Err(ProviderError::NotFound); }
         Ok(Stream {
-            url: format!("https://www.youtube-nocookie.com/embed/{}", vid),
+            url: format!("https://www.youtube.com/embed/{}", vid),
             quality: PlaybackQuality::Lossy160,
             ad_free: false,
             cache_allowed: false,
@@ -1265,7 +1338,7 @@ fn innertube_music_search(query: &str, limit: usize) -> Vec<Track> {
         ("Referer".to_string(), "https://music.youtube.com/".to_string()),
     ];
     let url = "https://music.youtube.com/youtubei/v1/search?key=AIzaSyC9XL3ZjWddXya6XTrdHkdcyNpqKk9h9R0&prettyPrint=false";
-    match crate::http::curl_post(url, &headers, &body, "application/json") {
+    match crate::http::curl_post_with_timeout(url, &headers, &body, "application/json", 5) {
         Ok(resp) => parse_innertube_results(&resp, limit),
         Err(_) => Vec::new(),
     }
@@ -1393,7 +1466,7 @@ fn lyric_words(s: &str) -> Vec<String> {
 
 fn lrclib_candidates_for(q: &str, query_words: &[String], query_phrase: &str, out: &mut Vec<LyricsHit>) {
     let url = format!("https://lrclib.net/api/search?q={}", crate::http::url_encode(q));
-    let headers = vec![("User-Agent".to_string(), "Relax/0.1.1 (lyrics lookup; local music player)".to_string())];
+    let headers = vec![("User-Agent".to_string(), "Relax/0.1.2 (lyrics lookup; local music player)".to_string())];
     let resp = match crate::http::curl_get_with_timeout(&url, &headers, 8) { Ok(r) => r, Err(_) => return };
     let mut positions: Vec<usize> = Vec::new();
     let mut from = 0usize;

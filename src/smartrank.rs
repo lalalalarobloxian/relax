@@ -8,8 +8,8 @@
 //!         + time_of_day*w7 + session_momentum*w8  (+ no-ad/quality bonus when enabled)
 //! then diversity re-ranking + cross-provider dedup.
 
-use crate::model::{similarity, Track};
-use std::collections::HashMap;
+use crate::model::{norm, similarity, Track};
+use std::collections::{HashMap, HashSet};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Action { Play, Complete, Like, Queue, Skip }
@@ -67,7 +67,20 @@ pub struct RankedTrack {
     pub source_pick: Option<String>, // chosen provider for cross-provider routing
 }
 
-struct Affinity { artist: f64, genre: f64 }
+struct TasteProfile {
+    artist: HashMap<String, f64>,
+    genre: HashMap<String, f64>,
+    cluster: HashMap<String, f64>,
+    liked_keys: HashSet<String>,
+    positive_keys: HashSet<String>,
+    skipped_keys: HashSet<String>,
+    last_positive_at: HashMap<String, i64>,
+    last_skip_at: HashMap<String, i64>,
+    session_artists: HashSet<String>,
+    session_clusters: HashSet<String>,
+    liked_title_terms: HashSet<String>,
+    likes_long_tracks: bool,
+}
 
 pub fn recommend(
     candidates: &[Track],
@@ -115,23 +128,47 @@ pub fn recommend_with_knowledge_and_quiz(
     quiz_genres: &[String],
 ) -> Vec<RankedTrack> {
     let hour = ((now_unix.rem_euclid(86400)) / 3600) as i32;
-    let mut affinity = build_affinity(history);
-    // Fold open-data artist genres into genre affinity (liked artist -> their genres).
+    let mut profile = build_taste_profile(history, now_unix, weights.half_life_secs);
+    // Fold open-data artist genres into the taste profile (liked artist -> their genres).
     for (artist, genres) in artist_genres {
-        let aw = affinity.get(&artist.to_lowercase()).copied().unwrap_or(0.0);
-        if aw > 0.05 {
+        let aw = map_affinity(&profile.artist, &norm(artist));
+        if aw.abs() > 0.05 {
             for g in genres {
-                *affinity.entry(g.to_lowercase()).or_insert(0.0) += aw * 0.5;
+                let genre_key = g.trim().to_lowercase();
+                if genre_key.is_empty() { continue; }
+                *profile.genre.entry(genre_key.clone()).or_insert(0.0) += aw * 0.45;
+                let cluster = genre_cluster(&genre_key);
+                if !cluster.is_empty() {
+                    *profile.cluster.entry(cluster.to_string()).or_insert(0.0) += aw * 0.35;
+                }
             }
         }
     }
-    // Taste-quiz genre picks are strong priors even before any listening history exists.
+    // Taste-quiz genres are strong priors even before any listening history exists.
     for g in quiz_genres {
         let key = g.trim().to_lowercase();
-        if !key.is_empty() { *affinity.entry(key).or_insert(0.0) += 1.5; }
+        if key.is_empty() { continue; }
+        *profile.genre.entry(key.clone()).or_insert(0.0) += 1.4;
+        let cluster = genre_cluster(&key);
+        if !cluster.is_empty() {
+            *profile.cluster.entry(cluster.to_string()).or_insert(0.0) += 1.1;
+        }
     }
-    for v in affinity.values_mut() { *v = v.clamp(-2.0, 2.0); }
-    let session_genres = session_momentum_genres(history, now_unix);
+    clamp_map(&mut profile.artist);
+    clamp_map(&mut profile.genre);
+    clamp_map(&mut profile.cluster);
+
+    // Remember where each recording first appeared. Provider search order is a weak
+    // relevance signal, kept deliberately small so it cannot outrank real taste data.
+    let mut candidate_order: HashMap<String, usize> = HashMap::new();
+    for (idx, t) in candidates.iter().enumerate() {
+        candidate_order.entry(t.dedup_key()).or_insert(idx);
+    }
+
+    // Precompute history recording keys once. Recomputing normalized keys for
+    // every history entry inside the per-candidate loop was millions of wasted
+    // allocations on long histories.
+    let history_keys: Vec<String> = history.iter().map(|h| h.track.dedup_key()).collect();
 
     // Dedup candidates across providers by dedup_key, keeping highest quality + ad-free.
     let mut deduped: Vec<Track> = Vec::new();
@@ -144,80 +181,136 @@ pub fn recommend_with_knowledge_and_quiz(
         let mut score = 0.0;
         let mut reasons = Vec::new();
         let key = track.dedup_key();
-        let artist_key = track.artist.to_lowercase();
-        let genre_key = track.genre.to_lowercase();
+        let artist_key = norm(&track.artist);
+        let genre_key = track.genre.trim().to_lowercase();
+        let cluster_key = genre_cluster(&track.genre).to_string();
 
-        // recency + frequency + like/skip from history for THIS track
-        let mut recency = 0.0;
+        // Exact-recording history, decayed so one old play cannot steer the feed forever.
+        let mut weighted_positive_recency = 0.0;
+        let mut weighted_likes = 0.0;
+        let mut weighted_completes = 0.0;
+        let mut weighted_skips = 0.0;
         let mut frequency = 0u32;
-        let mut likes = 0u32;
-        let mut skips = 0u32;
-        let mut completes = 0u32;
-        for h in history.iter().filter(|h| h.track.dedup_key() == key) {
+        let half_life = weights.half_life_secs.max(3600.0);
+        for (h, hkey) in history.iter().zip(&history_keys) {
+            if hkey != &key { continue; }
             frequency += 1;
             let age = (now_unix - h.at_unix).max(0) as f64;
-            let decay = 0.5_f64.powf(age / weights.half_life_secs);
-            recency += decay;
+            let decay = 0.5_f64.powf(age / half_life);
             match h.action {
-                Action::Like => likes += 1,
-                Action::Skip => skips += 1,
-                Action::Complete => completes += 1,
-                _ => {}
+                Action::Like => { weighted_likes += decay; weighted_positive_recency += decay; }
+                Action::Complete => { weighted_completes += decay; weighted_positive_recency += decay; }
+                Action::Queue => weighted_positive_recency += decay * 0.7,
+                Action::Play => weighted_positive_recency += decay * 0.45,
+                Action::Skip => weighted_skips += decay,
             }
         }
 
-        // Cap exact-track history dominance: without this, your downloaded/played library
-        // stacks recency+frequency+like+complete bonuses (~12+) that no fresh discovery
-        // (affinity-only, ~6) can ever outrank — the feed becomes pure replays.
-        let track_bonus = recency * weights.recency
-            + (frequency as f64).ln_1p() * weights.frequency
-            + likes as f64 * weights.like
-            + completes as f64 * weights.like * 0.5
-            - skips as f64 * weights.skip;
-        score += track_bonus.clamp(-3.0, 4.5);
-
-        if recency > 0.01 { reasons.push(format!("you've played this recently ({frequency}x)")); }
-        if likes > 0 { reasons.push("you liked this".into()); }
-        if completes > 0 { reasons.push("you usually finish it".into()); }
-        if skips > 0 { reasons.push(format!("skipped {skips}x")); }
-
-        // affinity (exact genre, else related-genre cluster at half credit)
-        let a = affinity.get(&artist_key).copied().unwrap_or(0.0) * weights.artist_affinity;
-        let mut g = affinity.get(&genre_key).copied().unwrap_or(0.0) * weights.genre_affinity;
-        let mut cluster_note = false;
-        if g <= 0.05 {
-            let c = genre_cluster(&genre_key);
-            if !c.is_empty() {
-                let mut best = 0.0f64;
-                for (k, v) in affinity.iter() {
-                    if clusters_related(c, genre_cluster(k)) && *v > best { best = *v; }
-                }
-                if best > 0.05 {
-                    g = best * 0.5 * weights.genre_affinity;
-                    cluster_note = true;
-                }
+        // Familiarity is intentionally capped below fresh artist/genre discovery.
+        // A merely played/completed recording also gets a novelty penalty when recent;
+        // explicitly liked recordings are exempt from most of that penalty.
+        let mut familiarity = weighted_positive_recency * weights.recency * 0.38
+            + (frequency as f64).ln_1p() * weights.frequency * 0.30
+            + weighted_likes * weights.like * 0.38
+            + weighted_completes * weights.like * 0.20
+            - weighted_skips * weights.skip * 1.15;
+        if weighted_likes < 0.05 {
+            if let Some(last_positive) = profile.last_positive_at.get(&key) {
+                let age_days = (now_unix - *last_positive).max(0) / 86400;
+                if age_days < 1 { familiarity -= 1.9; }
+                else if age_days < 7 { familiarity -= 1.25; }
+                else if age_days < 30 { familiarity -= 0.45; }
             }
         }
-        score += a + g;
-        if a > 0.05 { reasons.push(format!("you like {}", track.artist)); }
-        if g > 0.05 { reasons.push(if cluster_note { format!("similar vibe to your tastes ({})", track.genre) } else { format!("matches your {} vibe", track.genre) }); }
-
-        // time of day: boost tracks historically played this hour
-        let tod = time_of_day_match(history, &key, hour);
-        score += tod * weights.time_of_day;
-        if tod > 0.01 { reasons.push("fits your time-of-day listening".into()); }
-
-        // session momentum: recent session genres/artists
-        if !session_genres.is_empty() {
-            if session_genres.iter().any(|x| x == &genre_key) { score += weights.session_momentum; reasons.push("matches your current session".into()); }
+        if let Some(last_skip) = profile.last_skip_at.get(&key) {
+            if now_unix - *last_skip < 30 * 86400 { familiarity -= 1.1; }
         }
+        score += familiarity.clamp(-4.0, 1.8);
+
+        if weighted_likes > 0.25 { reasons.push("you liked this before".into()); }
+        else if weighted_completes > 0.25 { reasons.push("you usually finish this".into()); }
+
+        // Taste affinity: exact artist/genre plus the more reliable genre cluster.
+        let artist_affinity_raw = map_affinity(&profile.artist, &artist_key);
+        let genre_affinity_raw = if genre_key.is_empty() { 0.0 } else { map_affinity(&profile.genre, &genre_key) };
+        let cluster_affinity_raw = if cluster_key.is_empty() { 0.0 } else { profile.cluster.get(&cluster_key).copied().unwrap_or(0.0) };
+        let mut genre_component_raw = genre_affinity_raw * 0.55 + cluster_affinity_raw * 0.65;
+        let mut related_cluster = false;
+        if genre_component_raw.abs() <= 0.05 && !cluster_key.is_empty() {
+            let mut best: f64 = 0.0;
+            for (candidate_cluster, value) in &profile.cluster {
+                if clusters_related(&cluster_key, candidate_cluster) {
+                    let related = *value * 0.55;
+                    if related.abs() > best.abs() { best = related; }
+                }
+            }
+            genre_component_raw = best;
+            related_cluster = best > 0.05;
+        }
+        let artist_component = artist_affinity_raw * weights.artist_affinity;
+        let genre_component = genre_component_raw * weights.genre_affinity;
+        score += artist_component + genre_component;
+
+        // Relevance gate: matching a loved artist/genre matters more than raw familiarity.
+        if artist_affinity_raw > 0.25 {
+            score += artist_affinity_raw.min(1.5) * 0.75;
+        } else if genre_affinity_raw > 0.25 || cluster_affinity_raw > 0.25 {
+            score += 0.45;
+        }
+        if artist_affinity_raw < -0.25 {
+            score += artist_affinity_raw.max(-2.0) * 0.85;
+        } else if cluster_affinity_raw < -0.5 && artist_affinity_raw <= 0.25 {
+            score += cluster_affinity_raw.max(-2.0) * 0.45;
+        }
+
+        if artist_affinity_raw > 0.25 && !track.artist.trim().is_empty() {
+            reasons.push(format!("because you like {}", track.artist.trim()));
+        }
+        if genre_component > 0.12 {
+            if related_cluster {
+                reasons.push(format!("similar vibe to your tastes ({})", track.genre.trim()));
+            } else if !track.genre.trim().is_empty() {
+                reasons.push(format!("matches your {} taste", track.genre.trim()));
+            }
+        }
+
+        // Current-session momentum is useful, but deliberately weaker than durable taste.
+        let session_hit = (!artist_key.is_empty() && profile.session_artists.contains(&artist_key))
+            || (!cluster_key.is_empty() && profile.session_clusters.contains(&cluster_key));
+        if session_hit {
+            score += weights.session_momentum * 0.55;
+            reasons.push("fits what you're playing now".into());
+        }
+
+        // Time-of-day is only a tie-breaker for recordings already known to the user.
+        let tod = time_of_day_match(history, &history_keys, &key, hour);
+        score += tod * weights.time_of_day * 0.5;
+        if tod > 0.34 { reasons.push("fits your listening time".into()); }
+
+        // Provider popularity breaks ties toward recognized recordings instead of
+        // whichever obscure upload happened to match a broad genre word.
+        let popularity_bonus = if track.popularity > 0 {
+            ((track.popularity as f64).ln() / 21.0).clamp(0.0, 1.3)
+        } else { 0.0 };
+        score += popularity_bonus;
+        if popularity_bonus > 0.75 { reasons.push("popular recording".into()); }
+
+        if let Some(idx) = candidate_order.get(&key) {
+            let fraction = if candidates.len() > 1 {
+                1.0 - (*idx as f64 / candidates.len() as f64)
+            } else { 1.0 };
+            score += fraction * 0.28;
+        }
+
+        // Junk uploads can still win when the artist match is exceptionally strong,
+        // but they no longer crowd out ordinary recordings on a genre word alone.
+        score -= junk_penalty(&track, &profile);
 
         // no-ad + quality (honest bonuses)
         if no_ad_only && track.ad_free { score += weights.no_ad_bonus; reasons.push("ad-free source".into()); }
         let q = track.best_quality() as i32;
-        score += q as f64 * weights.quality_bonus * 0.25;
+        score += q as f64 * weights.quality_bonus * 0.18;
         if track.best_quality() >= crate::model::PlaybackQuality::Lossless { reasons.push("higher quality source".into()); }
-        if track.cache_allowed { /* cacheable, offline-friendly */ }
 
         // cross-provider automatic routing: find same song on other providers, pick best source
         let mut source_pick = None;
@@ -238,22 +331,92 @@ pub fn recommend_with_knowledge_and_quiz(
     // base score sort
     scored.sort_by(|a, b| b.score.partial_cmp(&a.score).unwrap_or(std::cmp::Ordering::Equal));
 
-    // diversity re-rank: penalize repeated artist within sliding window
+    // Diversity re-rank. The opening slots are the most visible, so they use a
+    // stricter one-per-artist rule when alternatives exist. Later slots relax to
+    // the user's configured per-artist cap. Genre-cluster caps stop one broad
+    // genre word from turning the whole page into near-identical results.
+    let max_artist_total = weights.max_per_artist_window.max(1);
+    let cluster_cap = if limit <= 12 { 4 } else if limit <= 24 { 6 } else { 8 };
+    let mut artist_prefixes: Vec<String> = scored.iter()
+        .map(|r| norm(&r.track.artist))
+        .filter(|artist| artist.len() > 2 && artist != "unknown" && artist != "unknown artist" && artist != "various artists")
+        .collect();
+    artist_prefixes.sort();
+    artist_prefixes.dedup();
     let mut result: Vec<RankedTrack> = Vec::new();
     let mut remaining = scored;
+    let mut seen_canonical: HashSet<String> = HashSet::new();
     while !remaining.is_empty() && result.len() < limit {
-        let window_artists: Vec<String> = result.iter().rev().take(weights.max_per_artist_window.max(1)).map(|r| r.track.artist.to_lowercase()).collect();
-        // pick first item whose artist isn't over-represented in window; fall back to top.
-        let mut idx = 0;
+        // Choose by diversity-adjusted score rather than taking the first
+        // different artist regardless of quality. Variety matters, but it must
+        // not promote a clearly poor/junk candidate over a strong recording.
+        let best_raw = remaining.iter().map(|r| r.score).fold(f64::NEG_INFINITY, f64::max);
+        let mut chosen_idx: Option<usize> = None;
+        for phase in 0..2 {
+        let mut best_adjusted = f64::NEG_INFINITY;
         for (i, r) in remaining.iter().enumerate() {
-            // Cap per artist across the WHOLE result (not just a sliding window):
-            // a sliding window lets the same downloaded artist re-enter every other slot.
-            let total_in_result = result.iter().filter(|x| x.track.artist.to_lowercase() == r.track.artist.to_lowercase()).count();
-            if total_in_result < weights.max_per_artist_window.max(1) { idx = i; break; }
+            let artist_key = norm(&r.track.artist);
+            let artist_count = result.iter().filter(|x| norm(&x.track.artist) == artist_key).count();
+            let canonical = canonical_title_key(&r.track.title, &artist_prefixes);
+            if seen_canonical.contains(&canonical) { continue; }
+            // Phase 0 enforces the per-artist cap, but only with an alternative
+            // that is close enough in raw score to plausibly belong here. This
+            // gives variety without letting weak catalog filler leapfrog a
+            // strong recording merely because its artist is new.
+            if phase == 0 && (artist_count >= max_artist_total || r.score < best_raw - 1.75) { continue; }
+
+            let cluster_key = {
+                let cluster = genre_cluster(&r.track.genre);
+                if cluster.is_empty() { r.track.genre.trim().to_lowercase() } else { cluster.to_string() }
+            };
+            let cluster_count = if cluster_key.is_empty() {
+                0
+            } else {
+                result.iter().filter(|x| {
+                    let existing_cluster = genre_cluster(&x.track.genre);
+                    let existing_key = if existing_cluster.is_empty() {
+                        x.track.genre.trim().to_lowercase()
+                    } else { existing_cluster.to_string() };
+                    existing_key == cluster_key
+                }).count()
+            };
+
+            let mut adjusted = r.score;
+            if artist_count >= max_artist_total {
+                adjusted -= 4.25;
+            } else if result.len() < 6 && artist_count >= 1 {
+                adjusted -= 2.2;
+            } else if artist_count >= 1 {
+                adjusted -= 0.65 * artist_count as f64;
+            }
+            // Familiar recordings are welcome, but only a couple belong in the
+            // opening page. Fresh relevant tracks should not queue behind every
+            // song the user has already played this week.
+            if result.len() < 12 && profile.positive_keys.contains(&r.track.dedup_key()) {
+                let exact_in_result = result.iter()
+                    .filter(|x| profile.positive_keys.contains(&x.track.dedup_key()))
+                    .count();
+                if exact_in_result >= 2 { adjusted -= 2.75; }
+            }
+            if cluster_count >= cluster_cap {
+                adjusted -= 1.5;
+            } else if cluster_count >= 3 {
+                adjusted -= 0.3 * (cluster_count - 2) as f64;
+            }
+            if adjusted > best_adjusted {
+                best_adjusted = adjusted;
+                chosen_idx = Some(i);
+            }
         }
-        let mut r = remaining.remove(idx);
-        // apply diversity penalty note
-        if window_artists.iter().any(|a| *a == r.track.artist.to_lowercase()) { r.reasons.push("demoted for variety".into()); }
+        if chosen_idx.is_some() { break; }
+        }
+        let idx = chosen_idx.unwrap_or_else(|| {
+            remaining.iter().position(|r| {
+                !seen_canonical.contains(&canonical_title_key(&r.track.title, &artist_prefixes))
+            }).unwrap_or(0)
+        });
+        let r = remaining.remove(idx);
+        seen_canonical.insert(canonical_title_key(&r.track.title, &artist_prefixes));
         result.push(r);
     }
     result
@@ -266,6 +429,13 @@ fn merge_track(list: &mut Vec<Track>, t: Track) {
         let better_quality = t.best_quality() > existing.best_quality();
         let better_adfree = t.ad_free && !existing.ad_free;
         let better_cache = t.cache_allowed && !existing.cache_allowed;
+        // Preserve useful metadata from every copy of the same recording, even
+        // when this particular copy is not the one chosen for playback.
+        existing.popularity = existing.popularity.max(t.popularity);
+        if existing.duration_ms == 0 { existing.duration_ms = t.duration_ms; }
+        if existing.genre.trim().is_empty() { existing.genre = t.genre.clone(); }
+        if existing.art_url.trim().is_empty() { existing.art_url = t.art_url.clone(); }
+        if existing.album.trim().is_empty() { existing.album = t.album.clone(); }
         if better_quality || better_adfree || better_cache {
             // merge best attributes
             existing.quality_options = merged_quality(&existing.quality_options, &t.quality_options);
@@ -326,33 +496,213 @@ fn clusters_related(a: &str, b: &str) -> bool {
         || pair("asianpop", "pop") || pair("asianpop", "electronic")
 }
 
-fn build_affinity(history: &[HistoryEntry]) -> HashMap<String, f64> {
-    let mut m: HashMap<String, f64> = HashMap::new();
-    for h in history {
-        let w = match h.action { Action::Like => 1.0, Action::Complete => 0.5, Action::Play => 0.2, Action::Queue => 0.3, Action::Skip => -0.5 };
-        *m.entry(h.track.artist.to_lowercase()).or_insert(0.0) += w;
-        if !h.track.genre.is_empty() { *m.entry(h.track.genre.to_lowercase()).or_insert(0.0) += w * 0.5; }
+fn clamp_map(map: &mut HashMap<String, f64>) {
+    for value in map.values_mut() { *value = value.clamp(-2.5, 2.5); }
+}
+
+fn map_affinity(map: &HashMap<String, f64>, key: &str) -> f64 {
+    if key.is_empty() { return 0.0; }
+    if let Some(value) = map.get(key) { return *value; }
+    let mut best: f64 = 0.0;
+    let mut best_key = String::new();
+    for (candidate, value) in map.iter() {
+        let sim = similarity(key, candidate);
+        if sim < 0.82 { continue; }
+        let weighted = *value * sim;
+        let better = weighted.abs() > best.abs()
+            || ((weighted.abs() - best.abs()).abs() < f64::EPSILON && !best_key.is_empty() && candidate < &best_key);
+        if better {
+            best = weighted;
+            best_key = candidate.clone();
+        }
     }
-    // normalize artists and genres separately-ish; clamp (saturating at 2 keeps one
-    // heavily-played artist/genre from permanently dominating the whole feed)
-    for v in m.values_mut() { *v = v.clamp(-2.0, 2.0); }
-    m
+    best
 }
 
-fn session_momentum_genres(history: &[HistoryEntry], now_unix: i64) -> Vec<String> {
-    let session_window = 60 * 30; // 30 min
-    let mut genres: Vec<String> = history.iter()
-        .filter(|h| now_unix - h.at_unix <= session_window && h.action != Action::Skip)
-        .map(|h| h.track.genre.to_lowercase())
-        .filter(|g| !g.is_empty())
+fn build_taste_profile(history: &[HistoryEntry], now_unix: i64, half_life_secs: f64) -> TasteProfile {
+    let mut profile = TasteProfile {
+        artist: HashMap::new(),
+        genre: HashMap::new(),
+        cluster: HashMap::new(),
+        liked_keys: HashSet::new(),
+        positive_keys: HashSet::new(),
+        skipped_keys: HashSet::new(),
+        last_positive_at: HashMap::new(),
+        last_skip_at: HashMap::new(),
+        session_artists: HashSet::new(),
+        session_clusters: HashSet::new(),
+        liked_title_terms: HashSet::new(),
+        likes_long_tracks: false,
+    };
+    let half_life = half_life_secs.max(3600.0);
+    for h in history {
+        let age = (now_unix - h.at_unix).max(0) as f64;
+        let decay = 0.5_f64.powf(age / half_life);
+        let base = match h.action {
+            Action::Like => 1.0,
+            Action::Complete => 0.65,
+            Action::Queue => 0.45,
+            Action::Play => 0.22,
+            Action::Skip => -0.65,
+        };
+        let weight = base * decay;
+        let artist_key = norm(&h.track.artist);
+        let genre_key = h.track.genre.trim().to_lowercase();
+        let cluster_key = genre_cluster(&h.track.genre).to_string();
+        if !artist_key.is_empty() {
+            *profile.artist.entry(artist_key.clone()).or_insert(0.0) += weight;
+        }
+        if !genre_key.is_empty() {
+            *profile.genre.entry(genre_key).or_insert(0.0) += weight * 0.55;
+        }
+        if !cluster_key.is_empty() {
+            *profile.cluster.entry(cluster_key.clone()).or_insert(0.0) += weight * 0.8;
+        }
+
+        let recording_key = h.track.dedup_key();
+        match h.action {
+            Action::Like => {
+                profile.liked_keys.insert(recording_key.clone());
+                profile.positive_keys.insert(recording_key.clone());
+                for term in h.track.title.to_lowercase().split(|c: char| !c.is_alphanumeric()) {
+                    if term.len() > 2 { profile.liked_title_terms.insert(term.to_string()); }
+                }
+                if h.track.duration_ms > 15 * 60 * 1000 { profile.likes_long_tracks = true; }
+            }
+            Action::Complete | Action::Queue | Action::Play => {
+                profile.positive_keys.insert(recording_key.clone());
+            }
+            Action::Skip => {
+                profile.skipped_keys.insert(recording_key.clone());
+            }
+        }
+
+        if h.action == Action::Skip {
+            profile.last_skip_at.entry(recording_key)
+                .and_modify(|value| *value = (*value).max(h.at_unix))
+                .or_insert(h.at_unix);
+        } else {
+            profile.last_positive_at.entry(recording_key)
+                .and_modify(|value| *value = (*value).max(h.at_unix))
+                .or_insert(h.at_unix);
+            if now_unix.saturating_sub(h.at_unix) <= 30 * 60 {
+                if !artist_key.is_empty() { profile.session_artists.insert(artist_key); }
+                if !cluster_key.is_empty() { profile.session_clusters.insert(cluster_key); }
+            }
+        }
+    }
+    clamp_map(&mut profile.artist);
+    clamp_map(&mut profile.genre);
+    clamp_map(&mut profile.cluster);
+    profile
+}
+
+fn title_has_word(title_lower: &str, word: &str) -> bool {
+    title_lower.split(|c: char| !c.is_alphanumeric()).any(|part| part == word)
+}
+
+/// A deliberately coarse song identity for feed diversity. It removes bracketed
+/// version notes and uploader/artist prefixes such as `Artist - Song`, so the
+/// same recording cannot return repeatedly as a remix, cover, or re-upload
+/// under a different uploader name.
+fn canonical_title_key(title: &str, artist_prefixes: &[String]) -> String {
+    let mut without_brackets = String::new();
+    let mut depth = 0usize;
+    for c in title.chars() {
+        match c {
+            '(' | '[' | '{' => depth += 1,
+            ')' | ']' | '}' => depth = depth.saturating_sub(1),
+            _ if depth == 0 => without_brackets.push(c),
+            _ => {}
+        }
+    }
+    let segments: Vec<&str> = without_brackets.split(" - ").filter(|s| !s.trim().is_empty()).collect();
+    let non_artist_segments: Vec<&str> = segments.iter().copied().filter(|segment| {
+        let normalized = crate::model::norm(segment);
+        !artist_prefixes.iter().any(|prefix| prefix == &normalized)
+    }).collect();
+    let chosen = non_artist_segments.iter().max_by_key(|segment| segment.chars().count()).copied()
+        .unwrap_or(segments.first().copied().unwrap_or(&without_brackets));
+    let mut cleaned = crate::model::norm(chosen);
+    for prefix in artist_prefixes {
+        let prefix_space = format!("{prefix} ");
+        if let Some(rest) = cleaned.strip_prefix(&prefix_space) {
+            if !rest.trim().is_empty() { cleaned = rest.trim().to_string(); break; }
+        }
+        let space_prefix = format!(" {prefix}");
+        if let Some(rest) = cleaned.strip_suffix(&space_prefix) {
+            if !rest.trim().is_empty() { cleaned = rest.trim().to_string(); break; }
+        }
+    }
+    let mut words: Vec<String> = cleaned
+        .split_whitespace()
+        .filter(|word| !matches!(*word, "cover" | "remix" | "mashup" | "bootleg" | "karaoke" | "instrumental" | "original"))
+        .map(|word| word.to_string())
         .collect();
-    genres.sort(); genres.dedup();
-    genres
+    while words.last().map(|word| word.chars().all(|c| c.is_ascii_digit())).unwrap_or(false) {
+        words.pop();
+    }
+    let joined = words.join(" ");
+    if joined.is_empty() { crate::model::norm(title) } else { joined }
 }
 
-fn time_of_day_match(history: &[HistoryEntry], key: &str, hour: i32) -> f64 {
+fn junk_penalty(track: &Track, profile: &TasteProfile) -> f64 {
+    let title = track.title.to_lowercase();
+    let mut penalty = 0.0;
+    let mut apply = |amount: f64, waive_term: &str| {
+        penalty += if profile.liked_title_terms.contains(waive_term) { amount * 0.25 } else { amount };
+    };
+
+    if title.contains("full album") || title.contains("full playlist")
+        || title.contains("complete album") || title.contains("discography") {
+        apply(3.0, "full");
+    }
+    if title.contains("1 hour") || title.contains("2 hours") || title.contains("3 hours")
+        || title.contains("hour mix") || title.contains("hours long") {
+        apply(2.5, "hour");
+    }
+    if title.contains("karaoke") { apply(2.8, "karaoke"); }
+    if title.contains("instrumental") { apply(2.0, "instrumental"); }
+    if title.contains("sped up") || title.contains("nightcore")
+        || title.contains("bass boosted") || title.contains("slowed + reverb")
+        || title.contains("slowed and reverb") || title_has_word(&title, "8d") {
+        apply(1.8, "sped");
+    }
+    if title.contains("dj set") || title.contains("live set") || title.contains("concert") {
+        apply(1.7, "live");
+    }
+    if title_has_word(&title, "megamix") { apply(2.0, "megamix"); }
+    if title_has_word(&title, "playlist") { apply(1.5, "playlist"); }
+    if title.contains("compilation") { apply(1.3, "compilation"); }
+    if title_has_word(&title, "mix") { apply(1.35, "mix"); }
+    if title_has_word(&title, "cover") { apply(2.0, "cover"); }
+    if title_has_word(&title, "mashup") { apply(2.4, "mashup"); }
+    if title_has_word(&title, "bootleg") { apply(2.4, "bootleg"); }
+    if title_has_word(&title, "live") { apply(0.95, "live"); }
+    if title_has_word(&title, "remix") { apply(1.6, "remix"); }
+
+    let minutes = track.duration_ms as f64 / 60000.0;
+    if track.duration_ms > 0 {
+        let long_penalty = if minutes > 60.0 { 3.4 }
+            else if minutes > 30.0 { 2.5 }
+            else if minutes > 20.0 { 1.7 }
+            else if minutes > 12.0 { 0.9 }
+            else { 0.0 };
+        let cluster = genre_cluster(&track.genre);
+        let factor = if profile.likes_long_tracks { 0.35 }
+            else if cluster == "spoken" || cluster == "classical" { 0.45 }
+            else { 1.0 };
+        penalty += long_penalty * factor;
+        if minutes < 0.75 { penalty += 1.5; }
+        else if minutes < 1.25 { penalty += 0.6; }
+    }
+    penalty
+}
+
+fn time_of_day_match(history: &[HistoryEntry], history_keys: &[String], key: &str, hour: i32) -> f64 {
     let mut hit = 0u32; let mut total = 0u32;
-    for h in history.iter().filter(|h| h.track.dedup_key() == key) {
+    for (h, hkey) in history.iter().zip(history_keys) {
+        if hkey != key { continue; }
         total += 1;
         if ((h.at_unix.rem_euclid(86400)) / 3600) as i32 == hour { hit += 1; }
     }
@@ -440,6 +790,63 @@ mod tests {
         let res = recommend(&cat, &[], 0, 4, &w, false, false, &|_, _| Vec::new());
         // second item shouldn't be same artist as first
         if res.len() >= 2 { assert_ne!(res[0].track.artist, res[1].track.artist); }
+    }
+
+    #[test]
+    fn fresh_relevant_track_beats_recent_repeat_and_junk() {
+        let seed = track("seed", "Seed Song", "Loved", "Rock", "local", true, PlaybackQuality::Lossy320);
+        let mut fresh = track("fresh", "Fresh Song", "Loved", "Rock", "ytmusic", true, PlaybackQuality::Lossy320);
+        fresh.popularity = 1_000_000;
+        let mut junk = track("junk", "Rock Mix 1 Hour", "Random DJ", "Rock", "soundcloud", true, PlaybackQuality::Lossy160);
+        junk.duration_ms = 3 * 60 * 60 * 1000;
+        let cat = vec![seed.clone(), fresh, junk];
+        let hist = vec![HistoryEntry { track: seed, action: Action::Complete, at_unix: 999_000 }];
+        let res = recommend(&cat, &hist, 1_000_000, 3, &Weights::default(), false, false, &|_, _| Vec::new());
+        assert_eq!(res[0].track.id, "fresh");
+        assert_eq!(res[2].track.id, "junk");
+    }
+
+    #[test]
+    fn popular_normal_recording_beats_obscure_mix() {
+        let mut popular = track("popular", "Normal Song", "Singer", "Pop", "ytmusic", true, PlaybackQuality::Lossy320);
+        popular.popularity = 10_000_000;
+        let obscure_mix = track("mix", "Pop Mix", "Uploader", "Pop", "soundcloud", true, PlaybackQuality::Lossy160);
+        let cat = vec![obscure_mix, popular];
+        let res = recommend(&cat, &[], 1_000_000, 2, &Weights::default(), false, false, &|_, _| Vec::new());
+        assert_eq!(res[0].track.id, "popular");
+    }
+
+    #[test]
+    fn skipped_artist_is_demoted() {
+        let bad_seed = track("bad-seed", "Nope", "Bad Artist", "Pop", "local", true, PlaybackQuality::Lossy320);
+        let cat = vec![
+            track("bad", "Another Miss", "Bad Artist", "Pop", "ytmusic", true, PlaybackQuality::Lossy320),
+            track("good", "Maybe Better", "Other Artist", "Pop", "ytmusic", true, PlaybackQuality::Lossy320),
+        ];
+        let hist = vec![HistoryEntry { track: bad_seed, action: Action::Skip, at_unix: 999_000 }];
+        let res = recommend(&cat, &hist, 1_000_000, 2, &Weights::default(), false, false, &|_, _| Vec::new());
+        assert_eq!(res[0].track.id, "good");
+    }
+
+    #[test]
+    fn opening_slots_vary_artists() {
+        let mut a2 = track("a2", "A Two", "A", "Pop", "ytmusic", true, PlaybackQuality::Lossy320);
+        a2.popularity = 9_000_000;
+        let mut a3 = track("a3", "A Three", "A", "Pop", "ytmusic", true, PlaybackQuality::Lossy320);
+        a3.popularity = 8_000_000;
+        let cat = vec![
+            track("a1", "A One", "A", "Pop", "ytmusic", true, PlaybackQuality::Lossy320),
+            a2,
+            a3,
+            track("b1", "B One", "B", "Pop", "ytmusic", true, PlaybackQuality::Lossy320),
+            track("c1", "C One", "C", "Pop", "ytmusic", true, PlaybackQuality::Lossy320),
+            track("d1", "D One", "D", "Pop", "ytmusic", true, PlaybackQuality::Lossy320),
+        ];
+        let res = recommend(&cat, &[], 1_000_000, 6, &Weights::default(), false, false, &|_, _| Vec::new());
+        assert!(res.len() >= 4);
+        assert_ne!(res[0].track.artist, res[1].track.artist);
+        assert_ne!(res[0].track.artist, res[2].track.artist);
+        assert_ne!(res[0].track.artist, res[3].track.artist);
     }
 
     #[test]
