@@ -894,13 +894,19 @@ fn cmp_version(a: &str, b: &str) -> std::cmp::Ordering {
     std::cmp::Ordering::Equal
 }
 
+/// Official Relax releases live here; baked in so self-update works out of the box
+/// (users can still override it in Settings → Updates).
+const DEFAULT_GITHUB_REPO: &str = "lalalalarobloxian/relax";
+
 fn resolve_github_repo(app: &App, override_raw: &str) -> String {
     let from_override = normalize_github_repo(override_raw);
     if !from_override.is_empty() { return from_override; }
     let saved = { app.settings.lock().map(|s| s.github_repo.clone()).unwrap_or_default() };
     let saved = normalize_github_repo(&saved);
     if !saved.is_empty() { return saved; }
-    normalize_github_repo(&std::env::var("RELAX_GITHUB_REPO").unwrap_or_default())
+    let from_env = normalize_github_repo(&std::env::var("RELAX_GITHUB_REPO").unwrap_or_default());
+    if !from_env.is_empty() { return from_env; }
+    DEFAULT_GITHUB_REPO.to_string()
 }
 
 fn update_status_json(app: &App, repo_override: &str) -> String {
