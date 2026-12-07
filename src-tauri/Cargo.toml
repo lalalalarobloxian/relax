@@ -1,0 +1,23 @@
+[package]
+name = "relax-tauri"
+version = "0.1.0"
+edition = "2021"
+description = "Relax TM - native Rust desktop + Android (Tauri)"
+license = "MIT OR Apache-2.0"
+# SCAFFOLD (not verified offline). Requires network to fetch tauri + Android SDK/NDK for mobile.
+build = "build.rs"
+
+[dependencies]
+tauri = { version = "2", features = [] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[lib]
+name = "relax_tauri_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+# Android (Tauri Mobile) builds target aarch64-linux-android etc. rust-std-aarch64-linux-android is installed;
+# still needs Android SDK + NDK + cargo-tauri. `cargo tauri android build`.

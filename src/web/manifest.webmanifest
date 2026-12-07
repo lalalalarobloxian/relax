@@ -1,0 +1,13 @@
+{
+  "name": "Relax TM",
+  "short_name": "Relax",
+  "description": "Clean, customizable, multi-provider music player. Zero ads. Honest.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#0e1014",
+  "theme_color": "#0b7d6b",
+  "icons": [
+    { "src": "/favicon.ico", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }
+  ]
+}

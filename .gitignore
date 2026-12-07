@@ -1,0 +1,40 @@
+# Build outputs
+/target/
+src-tauri/target/
+src-tauri/gen/android/app/build/
+src-tauri/gen/android/build/
+src-tauri/gen/android/.gradle/
+.gradle/
+node_modules/
+dist/
+dist-*/
+
+# Runtime/test data (accounts, caches, downloads, secrets)
+data/
+data_*/
+data_test*/
+data_th/
+data_th2/
+data_web/
+data_web2/
+data_ui/
+data_v/
+data_ico/
+data_final/
+data_dl/
+data_cloud/
+data_cloud2/
+zip_check/
+*.wav
+*.zip
+*.log
+relax-export.zip
+
+# Local tooling state
+.agents/
+.DS_Store
+
+# Packaged sidecar binaries (built locally, shipped via Releases instead)
+src-tauri/binaries/
+src-tauri/bin2/*.exe
+src-tauri/gen/android/app/src/main/jniLibs/

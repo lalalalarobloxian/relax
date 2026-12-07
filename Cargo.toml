@@ -1,0 +1,22 @@
+[package]
+name = "relax"
+version = "0.1.1"
+edition = "2021"
+description = "Relax TM - clean, customizable, multi-provider music player. Honest ad-free mode, local cache, open-source storage."
+license = "MIT OR Apache-2.0"
+
+[[bin]]
+name = "relax-downloader"
+path = "downloader/main.rs"
+
+[dependencies]
+# Zero external crates. Builds offline. Std-only.
+
+[profile.release]
+opt-level = 3
+lto = true            # link-time optimization (high speed)
+codegen-units = 1     # max optimization
+panic = "abort"       # no unwinding overhead
+strip = true          # smaller binary
+debug = false
+incremental = false   # smaller/faster release binary

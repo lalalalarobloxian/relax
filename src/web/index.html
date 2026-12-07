@@ -1,0 +1,316 @@
+<!doctype html>
+<html lang="en" data-theme="dark" data-glass="off">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0b7d6b">
+<title>Relax™ — clean music, everywhere</title>
+<meta name="description" content="Relax TM: clean, customizable, multi-provider music player. Zero ads. Honest. Everything free. Dark mode + liquid glass.">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="preconnect" href="https://www.youtube-nocookie.com">
+<link rel="preconnect" href="https://open.spotify.com">
+<link rel="preconnect" href="https://w.soundcloud.com">
+<link rel="dns-prefetch" href="https://archive.org">
+<link rel="dns-prefetch" href="https://i.ytimg.com">
+<link rel="stylesheet" href="/app.css">
+</head>
+<body data-view="home">
+<header class="topbar">
+  <div class="brand" onclick="go('home')" role="button" tabindex="0" aria-label="Relax home" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();go('home');}"><span class="logo"><span data-icon="music"></span></span><span class="name">Relax<sup>™</sup></span></div>
+  <div class="search"><input id="q" type="search" placeholder="Search songs, artists, albums… or a lyric line" autocomplete="off" aria-label="Search"><select id="qProvider" aria-label="Source" title="Where to search"><option value="all">All sources</option><option value="local">Local</option><option value="radio">Radio</option><option value="archive">Internet Archive</option><option value="podcast">Podcasts</option><option value="ytmusic">YouTube Music</option><option value="soundcloud">SoundCloud</option><option value="spotify">Spotify</option><option value="lyrics">Lyrics find</option></select><button id="searchBtn" class="primary">Search</button></div>
+  <div class="actions">
+    <button id="settingsChip" onclick="go('settings')" class="chip" title="Settings — where all appearance + customization live"><span data-icon="settings"></span> Settings</button>
+    <button id="noAdBtn" class="chip" title="No-Ad mode (free)"><span data-icon="noad"></span> No-Ad</button>
+    <button id="themeBtn" class="icon" title="Toggle dark / liquid glass" aria-label="Toggle dark / liquid glass theme"><span data-icon="moon"></span></button>
+    <button id="accountBtn" class="icon" title="Account" aria-label="Account"><span data-icon="user"></span></button>
+  </div>
+</header>
+
+<div class="shell">
+  <aside class="sidebar" aria-label="Main">
+    <nav class="nav" role="tablist">
+      <button class="tab active" data-view="home" onclick="go('home')"><span data-icon="home"></span> Home</button>
+      <button class="tab" data-view="search" onclick="go('search')"><span data-icon="search"></span> Search</button>
+      <button class="tab" data-view="foryou" onclick="go('foryou')"><span data-icon="sparkles"></span> For You</button>
+      <button class="tab" data-view="library" onclick="go('library')"><span data-icon="library"></span> Library</button>
+    </nav>
+    <div class="side-section">Your library</div>
+    <button type="button" class="side-item" onclick="go('library');libTab('fav')"><span data-icon="heart"></span> Favorites</button>
+    <button type="button" class="side-item" onclick="go('library');libTab('playlists')"><span data-icon="music"></span> Playlists</button>
+    <button type="button" class="side-item" onclick="go('library');libTab('downloads')"><span data-icon="download"></span> Downloads</button>
+    <button type="button" class="side-item" onclick="go('library');libTab('queue')"><span data-icon="queue"></span> Queue</button>
+    <button type="button" class="side-item" onclick="go('library');libTab('stats')"><span data-icon="chart"></span> Stats</button>
+    <div class="side-section">Support</div>
+    <button type="button" class="side-item" onclick="go('settings');setTimeout(()=>document.getElementById('connections')?.scrollIntoView({behavior:'smooth'}),50)"><span data-icon="plug"></span> Connections</button>
+    <button type="button" class="side-item" onclick="go('donate')"><span data-icon="heart"></span> Donate</button>
+    <button type="button" class="side-item" onclick="go('feedback')"><span data-icon="thumbsUp"></span> Feedback</button>
+    <button type="button" class="side-item" onclick="go('premium')"><span data-icon="sparkles"></span> Premium $0.10</button>
+  </aside>
+
+  <main>
+    <section id="onboarding" class="card onboarding" hidden>
+      <h1>Welcome to Relax™</h1>
+      <p class="muted">Clean music, everywhere. No ads. Everything free. Dark mode + liquid glass. Easy steps:</p>
+      <ol class="steps">
+        <li><b>Pick a source.</b> Your local music folder, YouTube Music, SoundCloud (no keys needed), or free legal Internet Archive tracks.</li>
+        <li><b>Search.</b> Type up top.</li><li><b>Press Play.</b> One big button. It's audible.</li>
+        <li><b>Teach it.</b> <span data-icon="thumbsUp"></span> / <span data-icon="thumbsDown"></span> — private <b>SmartRank</b>.</li><li><b>Save.</b> Favorites + Playlists.</li>
+        <li><b>Download.</b> Free copy you keep.</li><li><b>Customize.</b> Themes, liquid glass, EQ, accent.</li>
+      </ol>
+      <button class="primary" onclick="finishOnboarding()">Get started</button>
+    </section>
+
+    <section id="view-home" class="view">
+      <h2>For You <span class="muted small">SmartRank — your taste, your rules</span></h2>
+      <div id="foryou" class="grid"></div>
+      <h2>Providers</h2><div id="providers" class="chips"></div>
+    </section>
+
+    <section id="view-search" class="view" hidden>
+      <h2>Search results</h2>
+      <div class="filters"><select id="fProvider" onchange="renderSearch()" aria-label="Filter by provider"><option value="all">All providers</option></select>
+        <select id="fGenre" onchange="renderSearch()" aria-label="Filter by genre"><option value="all">All genres</option></select>
+        <select id="fAuthor" onchange="renderSearch()" aria-label="Filter by author"><option value="all">All authors</option></select>
+        <select id="fSort" onchange="renderSearch()" aria-label="Sort results"><option value="smart">Smart sort</option><option value="title">Title A–Z</option><option value="author">Author A–Z</option><option value="longest">Longest first</option><option value="shortest">Shortest first</option></select>
+        <label class="row small"><input type="checkbox" id="fAdFree" onchange="renderSearch()"> ad-free only</label>
+        <label class="row small"><input type="checkbox" id="fQuality" onchange="renderSearch()"> high quality only</label></div>
+      <div id="searchNote" class="muted small"></div>
+      <div id="results" class="list"></div>
+      <div class="row" style="margin-top:10px"><button id="loadMoreBtn" class="ghost" onclick="loadMoreSearch()" hidden>Load more songs</button></div>
+    </section>
+
+    <section id="view-foryou" class="view" hidden><h2>SmartRank mix</h2><p class="muted small">Explainable. Tune weights in Settings.</p><div id="foryou2" class="list"></div></section>
+
+    <section id="view-library" class="view" hidden>
+      <h2>Library</h2>
+      <div class="tabs sub">
+        <button class="tab active" onclick="libTab('fav',this)"><span data-icon="heart"></span> Favorites</button>
+        <button class="tab" onclick="libTab('playlists',this)"><span data-icon="music"></span> Playlists</button>
+        <button class="tab" onclick="libTab('downloads',this)"><span data-icon="download"></span> Downloads</button>
+        <button class="tab" onclick="libTab('recents',this)"><span data-icon="clock"></span> Recently played</button>
+        <button class="tab" onclick="libTab('queue',this)"><span data-icon="queue"></span> Queue</button>
+        <button class="tab" onclick="libTab('stats',this)"><span data-icon="chart"></span> Stats</button>
+      </div>
+      <div id="lib-queue" class="list" hidden></div><div id="lib-fav" class="list"></div><div id="lib-playlists" class="list" hidden></div>
+      <div id="lib-downloads" class="list" hidden></div><div id="lib-recents" class="list" hidden></div><div id="lib-stats" hidden></div>
+    </section>
+
+    <section id="view-settings" class="view" hidden>
+      <h2>Settings</h2><p class="muted small">Everything customizable. Saved on your device.</p>
+
+      <div class="card"><h3>Presets</h3>
+        <p class="muted small">One click. Applies + saves.</p>
+        <h4 class="small">Quality</h4><div class="chips">
+          <button class="chip" onclick="applyQualityPreset('data-saver')">Data saver</button>
+          <button class="chip" onclick="applyQualityPreset('balanced')">Balanced</button>
+          <button class="chip" onclick="applyQualityPreset('high')">High</button>
+          <button class="chip" onclick="applyQualityPreset('lossless')">Lossless</button>
+          <button class="chip" onclick="applyQualityPreset('auto')">Auto</button></div>
+        <h4 class="small">SmartRank</h4><div class="chips">
+          <button class="chip" onclick="applyRankPreset('balanced')">Balanced</button>
+          <button class="chip" onclick="applyRankPreset('familiar')">Familiar</button>
+          <button class="chip" onclick="applyRankPreset('discover')">Discover</button>
+          <button class="chip" onclick="applyRankPreset('fresh')">Fresh</button>
+          <button class="chip" onclick="applyRankPreset('noad')">No-ad</button></div>
+        <h4 class="small">Appearance</h4><div class="chips">
+          <button class="chip" onclick="applyLookPreset('clean')">Clean</button>
+          <button class="chip" onclick="applyLookPreset('corporate')">Corporate</button>
+          <button class="chip" onclick="applyLookPreset('glass3d')">Liquid Glass 3D</button>
+          <button class="chip" onclick="applyLookPreset('oled')">OLED</button>
+          <button class="chip" onclick="applyLookPreset('contrast')">High contrast</button>
+          <button class="chip" onclick="applyLookPreset('green')">Spotify-like</button></div>
+      </div>
+
+      <div class="card"><h3>Theme, Liquid Glass &amp; 3D</h3>
+        <label>Theme
+          <select id="s_theme">
+            <option value="dark">Dark</option><option value="light">Light</option>
+            <option value="liquid-glass">Liquid Glass (dark)</option><option value="glass-light">Liquid Glass (light)</option>
+            <option value="corporate">Corporate (slate blue)</option><option value="green">Green (Spotify-like)</option>
+            <option value="midnight">Midnight</option><option value="oled">OLED black</option><option value="nord">Nord</option>
+            <option value="dracula">Dracula</option><option value="rose">Rose</option><option value="amber">Amber</option>
+            <option value="mono">Mono</option><option value="solarized">Solarized Light</option><option value="solarized-dark">Solarized Dark</option>
+            <option value="high-contrast">High contrast</option>
+          </select></label>
+        <label class="row"><input type="checkbox" id="s_glass"> Liquid glass surfaces (frosted blur)</label>
+        <label class="row"><input type="checkbox" id="s_3d"> 3D liquid glass (depth + hover tilt + sheen)</label>
+        <label>Glass blur <input type="range" id="s_glass_blur" min="0" max="40" step="1" value="18"></label>
+        <label>Panel opacity <input type="range" id="s_glass_alpha" min="0.1" max="1" step="0.02" value="0.55"></label>
+        <label>Glass saturation <input type="range" id="s_glass_sat" min="1" max="3" step="0.05" value="1.5"></label>
+        <label>3D depth / tilt <input type="range" id="s_tilt" min="0" max="16" step="1" value="6"></label>
+        <label>Perspective <input type="range" id="s_perspective" min="400" max="2000" step="50" value="900"></label>
+        <label>Shadow strength <input type="range" id="s_shadow" min="0" max="2" step="0.05" value="1"></label>
+        <label>Motion speed <input type="range" id="s_motion" min="0" max="0.6" step="0.02" value="0.16"></label>
+      </div>
+
+      <div class="card"><h3>Colors</h3>
+        <label>Accent <input type="color" id="s_accent" value="#0b7d6b"></label>
+        <label>Background <input type="color" id="s_bg" value="#0e1014"></label>
+        <label>Card <input type="color" id="s_card" value="#171a21"></label>
+        <label>Text <input type="color" id="s_text" value="#f3f4f6"></label>
+        <label>Muted text <input type="color" id="s_muted" value="#9aa3b2"></label>
+        <label>Secondary accent <input type="color" id="s_accent2" value="#7c5cff"></label>
+        <label>Border <input type="color" id="s_line" value="#262a33"></label>
+      </div>
+
+      <div class="card"><h3>Layout &amp; readability</h3>
+        <label>Corner radius <input type="range" id="s_radius" min="0" max="28" step="1" value="14"></label>
+        <label>Density <input type="range" id="s_density" min="0.7" max="1.4" step="0.05" value="1"></label>
+        <label>Font size <input type="range" id="s_font_scale" min="0.85" max="1.3" step="0.02" value="1"></label>
+        <label>Sidebar width <input type="range" id="s_sidebar_w" min="180" max="340" step="4" value="248"></label>
+        <label>Spacing <input type="range" id="s_spacing" min="0.7" max="1.5" step="0.05" value="1"></label>
+        <button class="ghost" onclick="resetLook()">Reset look</button>
+      </div>
+
+      <div class="card"><h3>Audio quality <span class="muted small">highest available; can't exceed source</span></h3>
+        <label class="row"><input type="checkbox" id="s_max_quality"> Max quality (never downgrade)</label>
+        <label>Preferred quality <select id="s_preferred_quality"><option value="lossy96">96</option><option value="lossy160">160</option><option value="lossy320">320</option><option value="lossless">Lossless</option><option value="hires">Hi-Res</option></select></label>
+      </div>
+
+      <div class="card"><h3>Equalizer + loudness <span class="muted small">real Web Audio; honest</span></h3>
+        <label>Bass <input type="range" id="eqBass" min="-12" max="12" step="1" value="0"></label>
+        <label>Mid <input type="range" id="eqMid" min="-12" max="12" step="1" value="0"></label>
+        <label>Treble <input type="range" id="eqTreble" min="-12" max="12" step="1" value="0"></label>
+      </div>
+
+      <div class="card" id="cloudCard"><h3><span data-icon="cloud"></span> Cloud account — your one account</h3>
+        <p class="muted small">Just a <b>username + password</b>. No email, no verification codes, nothing to install. Your profile, settings and music connections follow you when you log in anywhere. Provider keys are never synced.</p>
+        <div id="cloudStatus" class="muted small"></div>
+        <div class="row"><input type="text" id="cu" placeholder="username" style="max-width:180px" autocomplete="username"><input type="password" id="cp" placeholder="password" style="max-width:180px" autocomplete="current-password"></div>
+        <div class="row"><button class="primary" onclick="cloudRegister()">Create cloud account</button><button class="ghost" onclick="cloudLogin()">Log in</button><button class="ghost" onclick="cloudLogout()">Log out</button></div>
+
+        <h4 class="small" style="margin-top:14px">Your profile</h4>
+        <p class="muted small" id="profileHint">Log in above, then make it yours. Saved to your cloud account.</p>
+        <div class="row"><input type="text" id="p_display" placeholder="Display name" style="max-width:220px">
+          <label class="row" style="margin:0">Accent <input type="color" id="p_accent" value="#0b7d6b"></label></div>
+        <div class="row"><input type="text" id="p_avatar" placeholder="Initial (e.g. A)" maxlength="4" style="max-width:130px">
+          <input type="text" id="p_bio" placeholder="Short bio (optional)" style="max-width:320px"></div>
+        <div class="row"><button class="primary" onclick="saveCloudProfile()">Save profile</button></div>
+
+        <h4 class="small" style="margin-top:14px">Sync everywhere</h4>
+        <div class="row"><button class="ghost" onclick="cloudSyncUp()"><span data-icon="upload"></span> Sync up</button><button class="ghost" onclick="cloudSyncDown()"><span data-icon="download"></span> Sync down</button></div>
+        <details style="margin-top:10px">
+          <summary class="small muted">Owner setup (once — skip unless you're the Relax owner)</summary>
+          <p class="muted small">Relax syncs to <b>your own Supabase project</b>. Paste your Supabase <b>Project ID</b> once (the letters/numbers in your project URL). That's the only value needed here — everyone else just uses their cloud account above. Until it's set, sync uses this Relax server.</p>
+          <div class="row"><input type="text" id="sb_id" placeholder="Supabase Project ID" style="max-width:300px"><button class="ghost" onclick="saveSupabase()">Save ID</button></div>
+        </details>
+        <div id="sbStatus" class="muted small"></div>
+      </div>
+
+      <div class="card" id="connectionsCard"><h3><span data-icon="plug"></span> Connections <span class="muted small">Spotify · SoundCloud · YouTube Music/Google · Amazon · other</span></h3>
+        <p class="muted small"><b>Easy, in-app, no command line.</b> Save your provider app keys, register the redirect URI shown under each provider, then use its <b>Login</b> button (OAuth). <b>Official APIs only; not affiliated; no scraping/paywall bypass; no ad removal; quality needs your provider tier.</b> Keys + refresh tokens kept <b>local-only on this device, never synced/logged.</b> When you log in to your Relax cloud account, saved connections <b>restore</b> (provider sign-in tokens stay on each device). <i>Provider reality still applies (see each provider's note) — not verified offline.</i></p>
+        <div id="connections" class="list"></div>
+      </div>
+
+      <div class="card"><h3>No-Ad mode <span class="tag free">Free</span></h3>
+        <label class="row"><input type="checkbox" id="s_no_ad_mode"> Strict ad-free sources + local blocklist</label>
+        <p class="muted small"><b>Actually works like this:</b> when on, ad-supported sources (e.g. Spotify/SoundCloud/streams with ads) are <b>hidden from search + recommendations</b> — you only see ad-free ones (local files, commercial-free radio, Internet Archive). Relax itself serves zero ads. It <b>cannot strip ads a provider embeds</b> in its own stream. FAQ.</p></div>
+
+      <div class="card"><h3>Automatic routing <span class="tag free">Free</span></h3><label class="row"><input type="checkbox" id="s_auto_routing"> Auto best source across providers</label></div>
+
+      <div class="card"><h3>Local cache &amp; offline <span class="tag free">Free</span></h3>
+        <label class="row"><input type="checkbox" id="s_cache_enabled"> Cache legally-permitted tracks</label>
+        <label class="row"><input type="checkbox" id="s_reduced_data"> Reduced data / adaptive bitrate</label>
+        <label>Network <select id="s_network_mode"><option value="auto">Auto</option><option value="wifi-only">Wi-Fi only</option><option value="data-saver">Data saver</option><option value="offline">Offline</option></select></label>
+        <button class="ghost" onclick="clearCache()">Clear cache</button></div>
+
+      <div class="card"><h3>SmartRank algorithm <span class="muted small">customize every weight</span></h3><div id="weights"></div></div>
+      <div class="card"><h3>Local music</h3><label>Folder <input type="text" id="s_local_music_dir" placeholder="music"></label></div>
+      <div class="card"><h3>Updates (GitHub)</h3>
+        <p class="muted small">Relax checks your GitHub releases for a newer version — automatically at startup and every 6 hours, or right now with the button. Enter your repo once (`owner/repo` or the full GitHub URL; saved on this device by the server), publish a Release with <b>Relax-Setup.exe</b> attached, and updates appear here and as a toast. Current version: <b>0.1.1</b>.</p>
+        <div class="row"><input type="text" id="ghRepo" placeholder="owner/repo (e.g. yourname/relax)" style="max-width:300px"><button class="ghost" onclick="saveGhRepo()">Save &amp; check</button></div>
+        <div id="updStatus" class="muted small"></div>
+        <div class="row"><a id="updLink" class="primary" style="padding:9px 14px;border-radius:999px;text-decoration:none" href="#" target="_blank" rel="noopener" hidden>Download update</a></div></div>
+
+      <div class="card"><h3>Support</h3><button class="ghost" onclick="go('donate')"><span data-icon="heart"></span> Donate</button><button class="ghost" onclick="go('premium')"><span data-icon="sparkles"></span> Premium $0.10 (optional)</button><p class="muted small">Everything free right now.</p></div>
+
+      <div class="card"><h3><span data-icon="help"></span> FAQ</h3><pre id="faq" class="doc"></pre></div>
+
+      <div class="card"><h3><span data-icon="tag"></span> Credits</h3><pre id="credits" class="doc"></pre><button class="ghost" onclick="go('donate')"><span data-icon="heart"></span> Donate</button><div class="muted small" style="margin-top:1rem">Relax TM · not affiliated · no ads · everything free · honest</div></div>
+    </section>
+
+    <section id="view-feedback" class="view" hidden><h2>Feedback</h2><div class="card">
+      <p class="muted small">Tell us what's working — or what's broken. We read every message.</p>
+      <div class="row"><input type="text" id="fb_name" placeholder="Your name (optional)" style="max-width:220px"><input type="email" id="fb_email" placeholder="Email for a reply (optional)" style="max-width:260px"></div>
+      <label>Rating <select id="fb_rating"><option value="5">5 — great</option><option value="4">4 — good</option><option value="3" selected>3 — okay</option><option value="2">2 — meh</option><option value="1">1 — bad</option></select></label>
+      <label>Message <textarea id="fb_message" rows="5" placeholder="What happened? Which song or source? (that helps us fix it)"></textarea></label>
+      <button class="primary" onclick="sendFeedback()">Send feedback</button>
+      <div id="fbStatus" class="muted small"></div>
+    </div></section>
+    <section id="view-premium" class="view" hidden><h2>Premium <span class="tag premium">$0.10 once</span></h2><div class="card" id="premiumCard"></div></section>
+    <section id="view-donate" class="view" hidden><h2>Support Relax</h2><div class="card" id="donateCard"></div></section>
+</main>
+</div>
+
+<div class="savebar" id="savebar"><button class="primary" onclick="saveSettings({storeColors: !document.getElementById('view-settings').hidden})">Save settings</button><span id="saveStatus" class="muted small"></span><button class="ghost" onclick="resetLook()">Reset look</button></div>
+<div id="lyricsPanel" class="lyrics-panel" hidden>
+  <div class="row" style="justify-content:space-between;flex-wrap:wrap"><b>Lyrics</b><span class="row" style="margin:0">
+    <select id="lyrLang" onchange="setLyricsLang(this.value)" aria-label="Lyrics language"><option value="orig">Original</option><option value="hi">Hindi</option><option value="es">Spanish</option><option value="fr">French</option><option value="de">German</option><option value="pt">Portuguese</option><option value="ur">Urdu</option><option value="bn">Bengali</option><option value="ta">Tamil</option><option value="ar">Arabic</option><option value="ru">Russian</option><option value="ja">Japanese</option><option value="ko">Korean</option></select>
+    <select id="lyrMode" onchange="setLyricsMode(this.value)" aria-label="Translation display" style="display:none"><option value="trans">Translated</option><option value="both">Both</option></select>
+    <button class="icon" onclick="toggleLyrics()" aria-label="Close lyrics"><span data-icon="x"></span></button></span></div>
+  <div id="lyricsText" class="lyrics-box">…</div>
+</div>
+<div id="artistPanel" class="lyrics-panel artist-panel" hidden>
+  <div class="row" style="justify-content:space-between;align-items:flex-start;flex-wrap:wrap">
+    <div class="row" style="margin:0"><div class="artist-avatar" id="artistAvatar">?</div><div><h3 id="artistName" style="margin:0">Artist</h3><div id="artistMeta" class="muted small">Loading…</div></div></div>
+    <span class="row" style="margin:0"><button id="artistPlayAll" class="primary">Play all</button><button class="icon" onclick="closeArtist()" aria-label="Close artist profile"><span data-icon="x"></span></button></span>
+  </div>
+  <div id="artistLinks" class="chips" style="margin:8px 0"></div>
+  <div id="artistTracks" class="list"><p class="muted">Loading tracks…</p></div>
+  <div class="row" style="margin-top:8px"><button id="artistMore" class="ghost" onclick="loadMoreArtist()">Load more songs by this artist</button></div>
+</div>
+<footer class="player" id="player">
+  <audio id="audio" preload="auto"></audio>
+  <div class="np"><div class="np-cover" id="npCover"><span data-icon="music"></span><img id="npImg" class="cover" alt="" referrerpolicy="no-referrer" hidden></div><div class="np-meta"><div class="np-title" id="npTitle">Nothing playing</div><div class="np-artist" id="npArtist">Pick a song</div></div></div>
+  <div class="mid">
+    <div class="controls">
+      <button class="icon" id="shuffleBtn" title="Shuffle" aria-label="Shuffle" aria-pressed="false" onclick="toggleShuffle()"><span data-icon="shuffle"></span></button>
+      <button class="icon" title="Previous" aria-label="Previous" onclick="prev()"><span data-icon="skipBack"></span></button>
+      <button class="icon big" id="playBtn" title="Play/Pause" aria-label="Play or pause" onclick="togglePlay()"><span data-icon="play"></span></button>
+      <button class="icon" title="Next" aria-label="Next" onclick="next()"><span data-icon="skipForward"></span></button>
+      <button class="icon" id="repeatBtn" title="Repeat" aria-label="Repeat" aria-pressed="false" onclick="cycleRepeat()"><span data-icon="repeat"></span></button>
+    </div>
+    <div class="progress"><span id="tCur" class="muted small">0:00</span><input type="range" id="seek" min="0" max="1000" value="0" aria-label="Seek"><span id="tDur" class="muted small">0:00</span></div>
+  </div>
+  <div class="pcontrols">
+    <button class="icon" id="likeBtn" title="Like" aria-label="Like" onclick="rate('like')"><span data-icon="thumbsUp"></span></button>
+    <button class="icon" id="favBtn" title="Favorite" aria-label="Favorite" aria-pressed="false" onclick="toggleFavorite()"><span data-icon="heart"></span></button>
+    <button class="icon" id="dlBtn" title="Download" aria-label="Download" onclick="downloadCurrent()"><span data-icon="download"></span></button>
+    <button class="icon" id="lyrBtn" title="Lyrics" aria-label="Lyrics" aria-pressed="false" onclick="toggleLyrics()"><span data-icon="mic"></span></button>
+    <button class="icon" id="vidBtn" title="Show video" aria-label="Show or hide video" aria-pressed="false" onclick="toggleVideo()" hidden><span data-icon="video"></span></button>
+    <button class="icon" id="autoBtn" title="Smart autoplay: Relax picks what plays next" aria-label="Smart autoplay" aria-pressed="true" onclick="toggleAutoplay()"><span data-icon="sparkles"></span></button>
+    <span class="muted small" id="quality">—</span>
+    <button class="chip" id="maxQBtn" title="Always use the highest available quality (lossless first where the source offers it)" aria-pressed="false" onclick="toggleMaxQuality()">Max quality</button>
+    <button class="icon" id="muteBtn" title="Mute" aria-label="Mute" aria-pressed="false" onclick="toggleMute()"><span data-icon="volume"></span></button>
+    <input type="range" id="volume" min="0" max="1" step="0.01" value="1" aria-label="Volume" style="width:80px">
+    <select id="speed" title="Speed" onchange="setSpeed(this.value)" style="width:70px"><option value="0.5">0.5x</option><option value="1" selected>1x</option><option value="1.25">1.25x</option><option value="1.5">1.5x</option><option value="2">2x</option></select>
+    <select id="sleep" title="Sleep timer" onchange="setSleep(this.value)" style="width:80px"><option value="0">Sleep ∞</option><option value="5">5m</option><option value="15">15m</option><option value="30">30m</option><option value="60">60m</option></select>
+  </div>
+</footer>
+
+<div id="firstRun" class="modal-backdrop" hidden>
+  <div class="modal-card wide" role="dialog" aria-modal="true" aria-labelledby="frTitle">
+    <div id="frKicker" class="muted small">Welcome to Relax</div>
+    <div id="frBody"></div>
+    <div class="row" style="justify-content:space-between;margin-top:16px">
+      <button class="ghost" id="frBack" onclick="frBack()">Back</button>
+      <span id="frDots" class="muted small"></span>
+      <span><button class="ghost" onclick="frSkipStep()">Skip</button> <button class="primary" id="frNext" onclick="frNext()">Next</button></span>
+    </div>
+  </div>
+</div>
+<div id="embedBox" class="embed-box" aria-hidden="true"><iframe id="embedFrame" title="Embedded player (hidden audio)" allow="autoplay; encrypted-media; fullscreen" allowfullscreen referrerpolicy="strict-origin-when-cross-origin"></iframe></div>
+<div id="trialPopup" class="modal-backdrop" hidden>
+  <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="trialTitle">
+    <h3 id="trialTitle" style="margin-top:0">Thanks for trying Relax</h3>
+    <p>Your 10-day free trial has ended.</p>
+    <p class="muted small">Keep using everything free — or unlock <b>Premium</b> for a one-time <b>$0.10</b>: max quality, automatic routing, strict no-ad mode, and a bigger cache.</p>
+    <div class="row"><button class="primary" onclick="trialGoPremium()">Get Premium — $0.10</button><button class="ghost" onclick="trialDismiss()">Continue free</button></div>
+    <p class="muted small">This popup appears once per visit after the trial. No payment is taken in this build.</p>
+  </div>
+</div>
+<div id="toast" class="toast" role="status" aria-live="polite"></div>
+<script src="/icons.js"></script>
+<script src="/app.js"></script>
+</body>
+</html>
