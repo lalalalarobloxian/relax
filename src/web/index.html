@@ -16,6 +16,7 @@
 <link rel="preconnect" href="https://archive.org">
 <link rel="dns-prefetch" href="https://archive.org">
 <link rel="dns-prefetch" href="https://i.ytimg.com">
+<script src="https://cdn.jsdelivr.net/npm/hls.js@1.5.14/dist/hls.min.js" defer></script>
 <link rel="stylesheet" href="/app.css">
 </head>
 <body data-view="home">
@@ -226,7 +227,7 @@
       <div class="card"><h3>SmartRank algorithm <span class="muted small">customize every weight</span></h3><div id="weights"></div></div>
       <div class="card"><h3>Local music</h3><label>Folder <input type="text" id="s_local_music_dir" placeholder="music"></label></div>
       <div class="card"><h3>Updates (GitHub)</h3>
-        <p class="muted small">Relax checks GitHub releases once every time the app starts — if a newer version exists it downloads, installs, and restarts itself automatically. You can also check right now with the button. Enter your repo once (`owner/repo` or the full GitHub URL; saved on this device by the server) and publish a Release with <b>Relax-Setup.exe</b> attached. Current version: <b>0.1.2</b>.</p>
+        <p class="muted small">Relax checks GitHub releases once every time the app starts — if a newer version exists it downloads, installs, and restarts itself automatically. You can also check right now with the button. Enter your repo once (`owner/repo` or the full GitHub URL; saved on this device by the server) and publish a Release with <b>Relax-Setup.exe</b> attached. Current version: <b>0.1.3</b>.</p>
         <div class="row"><input type="text" id="ghRepo" placeholder="owner/repo (e.g. yourname/relax)" style="max-width:300px"><button class="ghost" onclick="saveGhRepo()">Save &amp; check</button></div>
         <div id="updStatus" class="muted small"></div>
         <div class="row"><a id="updLink" class="primary" style="padding:9px 14px;border-radius:999px;text-decoration:none" href="#" target="_blank" rel="noopener" hidden>Download update</a></div></div>

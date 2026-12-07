@@ -411,6 +411,7 @@ function ytEmbedUrl(id){
   const origin=(location.origin&&location.origin!=='null')?('&origin='+encodeURIComponent(location.origin)):'';
   return 'https://www.youtube.com/embed/'+encodeURIComponent(id)+'?autoplay=1&rel=0&enablejsapi=1&playsinline=1'+origin;
 }
+function scWidgetUrl(id){ return 'https://w.soundcloud.com/player/?visual=true&url='+encodeURIComponent('https://api.soundcloud.com/tracks/'+id)+'&show_artwork=true&auto_play=true'; }
 function openEmbed(src,title){
   const f=document.getElementById('embedFrame'); if(!f||!src)return;
   if(src!==lastEmbedSrc)window.__embedRetryAlt=false;
@@ -424,6 +425,7 @@ function openEmbed(src,title){
   if(embedKind==='soundcloud')ensureScApi();
 }
 function stopEmbed(){
+  try{ if(window.__relaxHls){ window.__relaxHls.destroy(); window.__relaxHls=null; } }catch(e){}
   const f=document.getElementById('embedFrame'); if(f)f.src='about:blank';
   embedActive=false; embedPaused=false; embedKind='';
   const box=document.getElementById('embedBox'); if(box)box.classList.remove('watch');
@@ -468,7 +470,7 @@ async function openOEmbed(t){
   }
   if(shost.includes('soundcloud.com')&&!t._embed){
     // Instant: the official widget resolves the page URL itself — don't wait for oEmbed.
-    openEmbed('https://w.soundcloud.com/player/?visual=true&url='+encodeURIComponent(t.id)+'&show_artwork=true',t.title);
+    openEmbed('https://w.soundcloud.com/player/?visual=true&url='+encodeURIComponent(t.id)+'&show_artwork=true&auto_play=true',t.title);
     fetchOEmbed(t.id).then(meta=>{ if(meta.thumb)t.art_url=meta.thumb; if(meta.title)t.title=meta.title; if(meta.author)t.artist=meta.author; if(meta.embed)t._embed=meta.embed; setNowPlaying(t); }).catch(()=>{});
     return;
   }
@@ -477,7 +479,7 @@ async function openOEmbed(t){
     const meta=await fetchOEmbed(t.id);
     if(meta.embed){ t._embed=meta.embed; }
     if(meta.thumb){ t.art_url=meta.thumb; }
-    if(meta.embed){ openEmbed(meta.embed,t.title); return; }
+    if(meta.embed){ openEmbed(meta.embed.includes('w.soundcloud.com')&&!meta.embed.includes('auto_play')?meta.embed+'&auto_play=true':meta.embed,t.title); return; }
     throw new Error('no embed');
   }catch(e){
     const m=String(t.id).match(/open\.spotify\.com\/(?:track|album|playlist|episode)\/([A-Za-z0-9]+)/);
@@ -530,9 +532,23 @@ async function actuallyPlay(t){
   const fastUrl=t.provider==='podcast'&&/^https?:\/\//.test(t.id||'')?t.id:t.provider==='demo'?'/api/stream/demo/'+t.id:t.provider==='local'?'/api/stream/local?path='+encodeURIComponent(t.id||''):'';
   if(fastUrl){ url=fastUrl; stream={url,quality:t.best_quality||''}; api('/api/play',{method:'POST',headers:H,body}).catch(()=>{}); }
   else{ const r=await api('/api/play',{method:'POST',headers:H,body}); stream=r&&r.stream?r.stream:null; url=stream&&stream.url?stream.url:''; if(!url&&t.provider==='archive')url=await archiveDirectResolve(t.id);
-    if(!url&&t.provider==='soundcloud'&&/^\d+$/.test(String(t.id||''))){ openEmbed('https://w.soundcloud.com/player/?visual=true&url='+encodeURIComponent('https://api.soundcloud.com/tracks/'+t.id)+'&show_artwork=true',t.title); playing=true;$('#playBtn').innerHTML=icon('pause'); widgetMsg('Playing via the SoundCloud widget (no full stream for this track).'); return; } }
+    if(!url&&t.provider==='soundcloud'&&/^\d+$/.test(String(t.id||''))){ openEmbed(scWidgetUrl(t.id),t.title); playing=true;$('#playBtn').innerHTML=icon('pause'); widgetMsg('Playing via the SoundCloud widget (no full stream for this track).'); return; } }
   $('#quality').textContent=url?(stream?.quality||'—'):'—';
   if(!url){ playing=false;$('#playBtn').innerHTML=icon('play'); notify((stream&&stream.error)||'This source cannot stream here. Try Local, Radio, YouTube Music, or Internet Archive.',false); return; }
+  if(url.split('?')[0].toLowerCase().endsWith('.m3u8')){
+    // HLS stream (SoundCloud now serves HLS transcodings only): play via hls.js
+    // or native HLS where available; otherwise fall back to the official widget.
+    const a=audio(); a.removeAttribute('crossorigin'); a.removeAttribute('src'); a.load();
+    let handled=false;
+    if(window.Hls&&Hls.isSupported()){
+      try{ const hls=new Hls(); window.__relaxHls=hls; hls.attachMedia(a); hls.loadSource(url); hls.on(Hls.Events.MANIFEST_PARSED,()=>{ a.playbackRate=speed*pitchRate; a.play().catch(()=>{}); }); handled=true; }catch(e){}
+    } else if(a.canPlayType('application/vnd.apple.mpegurl')){
+      a.src=url; a.playbackRate=speed*pitchRate; a.play().catch(()=>{}); handled=true;
+    }
+    if(handled){ prefetchNext(); loadForYou('foryou'); return; }
+    if(t.provider==='soundcloud'&&/^\d+$/.test(String(t.id||''))){ openEmbed(scWidgetUrl(t.id),t.title); playing=true;$('#playBtn').innerHTML=icon('pause'); return; }
+    playing=false;$('#playBtn').innerHTML=icon('play'); notify('This stream needs HLS support (try another source).',false); return;
+  }
   // Route through Web Audio only when the browser allows it (same-origin or CORS-friendly);
   // other external streams play directly so they are not silenced by the audio graph.
   const {audio:a,plan}=prepareAudio(url,t);
@@ -751,7 +767,7 @@ async function setLyricsLang(lang){
 function setLyricsMode(m){ lyricsMode=m; renderLyrics(); }
 
 // ---------- self-update check (GitHub Releases; server-backed, startup + every 6h) ----------
-const APP_VERSION='0.1.2';
+const APP_VERSION='0.1.3';
 function cmpVer(a,b){ const pa=String(a).split('.').map(x=>parseInt(x)||0),pb=String(b).split('.').map(x=>parseInt(x)||0); for(let i=0;i<Math.max(pa.length,pb.length);i++){ const d=(pa[i]||0)-(pb[i]||0); if(d)return d; } return 0; }
 function pickUpdateAsset(assets){
   const list=Array.isArray(assets)?assets:[];
@@ -1086,22 +1102,23 @@ async function loadConnections(){
 
   const quickConnect=['ytmusic','soundcloud','spotify','amazon'].map(pid=>{
     const label=pid==='ytmusic'?'Connect YouTube Music':pid==='soundcloud'?'Connect SoundCloud':pid==='spotify'?'Connect Spotify':'Connect Amazon';
-    return `<button class="chip" onclick="document.getElementById('providerCard_${pid}')?.scrollIntoView({behavior:'smooth',block:'center'});const d=document.getElementById('setup_${pid}');if(d)d.open=true;setTimeout(()=>document.getElementById('cid_${pid}')?.focus(),350)">${label}</button>`;
+    return `<button class="chip" onclick="document.getElementById('providerCard_${pid}')?.scrollIntoView({behavior:'smooth',block:'center'});oauthLogin('${pid}')">${label}</button>`;
   }).join('');
   const acct=list.filter(p=>['spotify','soundcloud','amazon','generic','ytmusic'].includes(p.provider)).map(p=>{
     const on=savedSet.has(p.provider)||p.configured;
     const signed=!!p.oauth_connected;
-    const tag=signed?'<span class="tag free">signed in</span>':(p.oauth_token_expired?'<span class="tag">sign-in expired — log in again</span>':(on?'<span class="tag free">ready</span>':((p.provider==='ytmusic'||p.provider==='soundcloud')?'<span class="tag free">no key needed</span>':'<span class="tag">not connected</span>')));
+    const tag=signed?'<span class="tag free">signed in</span>':(p.oauth_token_expired?'<span class="tag">sign-in expired — log in again</span>':(on?'<span class="tag free">ready</span>':((p.provider==='ytmusic'||p.provider==='soundcloud')?'<span class="tag free">works without sign-in</span>':(p.provider==='generic'?'<span class="tag">key needed</span>':'<span class="tag">sign-in needed</span>'))));
     let fields='';
     if(p.provider==='generic'){
       fields=`<div class="row"><input type="password" id="key_${p.provider}" placeholder="Paste ${esc(p.name)} app key (stays on this device)" style="max-width:340px"></div>`;
     } else {
       const apiKeyRow=p.provider==='ytmusic'?`<div class="row"><input type="password" id="apikey_ytmusic" placeholder="YouTube API key (easiest — optional)" style="max-width:320px"></div>`:'';
       const summaryTxt=p.has_client_id?'App keys saved on this device — tap to change them':'Developer setup (owner only — most people never need this)';
-      fields=apiKeyRow
-        +`<details id="setup_${p.provider}" style="margin-top:4px"><summary class="small muted"><b>${summaryTxt}</b></summary>`
+      fields=`<details id="setup_${p.provider}" style="margin-top:4px"><summary class="small muted"><b>${summaryTxt}</b></summary>`
         +`<ol class="small muted" style="margin:6px 0 6px 18px;padding:0">${setupStepsHtml(p.provider)}</ol>`
+        +apiKeyRow
         +`<div class="row"><input type="text" id="cid_${p.provider}" placeholder="${esc(p.name)} Client ID" style="max-width:210px"><input type="password" id="csec_${p.provider}" placeholder="Client Secret" style="max-width:180px"></div>`
+        +`<div class="row"><button class="ghost" onclick="doConnect('${p.provider}')">Save keys</button></div>`
         +`<div class="small muted" style="margin-top:4px">Redirect URI: <code id="redir_${p.provider}" style="word-break:break-all">${esc(p.redirect_uri||'')}</code> <button class="ghost" type="button" onclick="copyRedirect('${p.provider}')">Copy</button></div>`
         +`</details>`
         +`<div class="small muted" style="margin-top:4px">Sign-in opens in your Windows default browser (${esc(p.default_browser||'default browser')}) and Relax detects completion automatically.</div>`
@@ -1110,7 +1127,7 @@ async function loadConnections(){
     }
     const loginBtn=p.oauth_login?`<button class="primary" onclick="oauthLogin('${p.provider}')">${esc(oauthLoginLabel(p.provider))}</button>`:'';
     const refreshBtn=signed?`<button class="ghost" onclick="oauthRefresh('${p.provider}')">Refresh token</button>`:'';
-    return `<div class="item" id="providerCard_${p.provider}"><div class="meta"><div class="t">${esc(p.name)} ${tag}</div><div class="small muted" style="margin-top:4px">${esc(easyHint(p))}</div>${fields}</div><div style="display:flex;flex-direction:column;gap:4px"><button class="primary" onclick="doConnect('${p.provider}')">Save keys</button>${loginBtn}<button class="ghost" onclick="testProvider('${p.provider}')">Test</button>${refreshBtn}${(on||signed)?`<button class="ghost" onclick="disconnectProvider('${p.provider}')">Disconnect</button>`:''}</div></div>`;
+    return `<div class="item" id="providerCard_${p.provider}"><div class="meta"><div class="t">${esc(p.name)} ${tag}</div><div class="small muted" style="margin-top:4px">${esc(easyHint(p))}</div>${fields}</div><div style="display:flex;flex-direction:column;gap:4px">${p.provider==='generic'?`<button class="primary" onclick="doConnect('${p.provider}')">Save keys</button>`:''}${loginBtn}<button class="ghost" onclick="testProvider('${p.provider}')">Test</button>${refreshBtn}${(on||signed)?`<button class="ghost" onclick="disconnectProvider('${p.provider}')">Disconnect</button>`:''}</div></div>`;
   }).join('');
 
   el.innerHTML=`

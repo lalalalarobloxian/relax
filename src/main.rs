@@ -1513,7 +1513,7 @@ fn mb_genres_for_artist(artist: &str) -> Vec<String> {
         }
     }
     let url = format!("https://musicbrainz.org/ws/2/artist/?query=artist:{}&fmt=json&limit=1", crate::http::url_encode(artist));
-    let headers = vec![("User-Agent".to_string(), "Relax/0.1.2 (local music player; genre lookup)".to_string()), ("Accept".to_string(), "application/json".to_string())];
+    let headers = vec![("User-Agent".to_string(), "Relax/0.1.3 (local music player; genre lookup)".to_string()), ("Accept".to_string(), "application/json".to_string())];
     let mut genres: Vec<String> = Vec::new();
     if let Ok(resp) = crate::http::curl_get_with_timeout(&url, &headers, 5) {
         for marker in ["\"genres\":[", "\"tags\":["] {

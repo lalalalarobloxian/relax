@@ -488,7 +488,7 @@ fn sc_cached_stream(track_id: &str) -> Option<Stream> {
         if let Some((url, preset, exp)) = map.get(track_id) {
             if *exp > now {
                 let quality = if preset.contains("aac") || preset.contains("mp3") { PlaybackQuality::Lossy320 } else { PlaybackQuality::Lossy160 };
-                return Some(Stream { url: url.clone(), quality, ad_free: false, cache_allowed: false, note: "SoundCloud progressive transcoding (cached resolve); provider permission + network required; not cacheable; not affiliated".into() });
+                return Some(Stream { url: url.clone(), quality, ad_free: false, cache_allowed: false, note: "SoundCloud transcoding resolved via api-v2 (cached resolve); provider permission + network required; not cacheable; not affiliated".into() });
             }
         }
     }
@@ -529,10 +529,14 @@ fn sc_resolve_stream(track_id: &str, max_quality: bool) -> Result<Stream, Provid
             .collect();
         if transcodings.is_empty() { break; } // preview/snipped-only track: widget fallback is instant from here
         transcodings.sort_by_key(|t| (if t.protocol == "progressive" { 0 } else { 1 }, if max_quality { match t.preset.as_str() { "aac_160k" => 0, "mp3_1_0" => 1, "opus_0_0" => 2, _ => 3 + sc_preset_rank(&t.preset) } } else { sc_preset_rank(&t.preset) }));
-        let mut any_progressive = false;
+        let mut any_playable = false;
         for t in &transcodings {
-            if t.protocol != "progressive" { continue; } // <audio> cannot play HLS reliably; progressive only.
-            any_progressive = true;
+            // SoundCloud now serves HLS transcodings only (protocol nested under
+            // "format"); progressive entries are accepted too when present.
+            let is_progressive = t.protocol == "progressive";
+            let is_hls = t.protocol.to_lowercase().contains("hls") || t.url.contains("/stream/hls");
+            if !is_progressive && !is_hls { continue; }
+            any_playable = true;
             let target = sc_append_params(&t.url, cid, &auth);
             if let Ok(resolved) = crate::http::curl_get_with_timeout(&target, &sc_headers_with_oauth(), 5) {
                 if let Some(media_url) = crate::json::json_str(&resolved, "url") {
@@ -544,12 +548,17 @@ fn sc_resolve_stream(track_id: &str, max_quality: bool) -> Result<Stream, Provid
                             map.insert(track_id.to_string(), (media_url.clone(), t.preset.clone(), now + 900));
                         }
                         let quality = if t.preset.contains("aac") || t.preset.contains("mp3") { PlaybackQuality::Lossy320 } else { PlaybackQuality::Lossy160 };
-                        return Ok(Stream { url: media_url, quality, ad_free: false, cache_allowed: false, note: "SoundCloud progressive transcoding resolved via api-v2 (track_authorization); provider permission + network required; not cacheable; preview/restricted tracks are not playable this way; not affiliated".into() });
+                        let note = if media_url.contains(".m3u8") {
+                            "SoundCloud HLS transcoding resolved via api-v2 (track_authorization); plays via HLS in the app when supported, otherwise the official SoundCloud widget; provider permission + network required; not cacheable; not affiliated"
+                        } else {
+                            "SoundCloud progressive transcoding resolved via api-v2 (track_authorization); provider permission + network required; not cacheable; preview/restricted tracks are not playable this way; not affiliated"
+                        };
+                        return Ok(Stream { url: media_url, quality, ad_free: false, cache_allowed: false, note: note.into() });
                     }
                 }
             }
         }
-        if !any_progressive { break; } // HLS-only: widget fallback beats more retries
+        if !any_playable { break; }
     }
     if !saw_track {
         return Err(ProviderError::Unavailable("SoundCloud track lookup failed (network). Try again in a moment.".into()));
@@ -1466,7 +1475,7 @@ fn lyric_words(s: &str) -> Vec<String> {
 
 fn lrclib_candidates_for(q: &str, query_words: &[String], query_phrase: &str, out: &mut Vec<LyricsHit>) {
     let url = format!("https://lrclib.net/api/search?q={}", crate::http::url_encode(q));
-    let headers = vec![("User-Agent".to_string(), "Relax/0.1.2 (lyrics lookup; local music player)".to_string())];
+    let headers = vec![("User-Agent".to_string(), "Relax/0.1.3 (lyrics lookup; local music player)".to_string())];
     let resp = match crate::http::curl_get_with_timeout(&url, &headers, 8) { Ok(r) => r, Err(_) => return };
     let mut positions: Vec<usize> = Vec::new();
     let mut from = 0usize;
