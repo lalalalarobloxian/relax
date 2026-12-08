@@ -1,4 +1,4 @@
-/* Relax™ SPA — real playback + EQ + SmartRank + library + cloud account. No trackers, no ads. */
+/* Relaxâ„¢ SPA â€” real playback + EQ + SmartRank + library + cloud account. No trackers, no ads. */
 const $=(s)=>document.querySelector(s);
 const api=(p,o={})=>fetch(p,o).then(r=>r.ok?r.json():r.json().catch(()=>({})).then(e=>e)).catch(()=>({}));
 const apiText=(p)=>fetch(p).then(r=>r.text()).catch(()=>'');
@@ -6,8 +6,8 @@ const form=(o)=>new URLSearchParams(o).toString();
 const H={'Content-Type':'application/x-www-form-urlencoded'};
 const signalTimeout=(ms)=> (typeof AbortSignal!=='undefined'&&AbortSignal.timeout)?AbortSignal.timeout(ms):undefined;
 
-let settings={},queue=[],index=-1,playing=false,shuffle=false,repeat='off',muted=false,speed=1,sleepTimer=null,pitchRate=Math.min(1.5,Math.max(0.5,parseFloat(localStorage.getItem('relax.pitch'))||1));
-let currentUser=localStorage.getItem('relax.cloud')||'',searchCache=[],favoriteKeys=new Set(),toastTimer=null;
+let settings={},queue=[],index=-1,playing=false,shuffle=false,repeat='off',muted=false,speed=1,sleepTimer=null;
+let currentUser=localStorage.getItem('relax.cloud')||'',searchCache=[],favoriteKeys=new Set(),toastTimer=null,followedArtists=new Set();
 let actx=null,srcNode=null,gainNode=null,eq={},analyser=null;
 
 const audio=()=>document.getElementById('audio');
@@ -15,6 +15,10 @@ function notify(msg,ok=true){ const el=document.getElementById('toast'); if(!el)
 // Widget/embed-originated toasts stay silent in release builds; enable with ?debug=1 or localStorage relax.debug=1.
 const RELAX_DEBUG_UI=(()=>{try{return location.search.includes('debug=1')||localStorage.getItem('relax.debug')==='1';}catch(e){return false;}})();
 function widgetMsg(msg){ if(RELAX_DEBUG_UI)notify(msg,false); }
+// True inside the Android APK (Tauri mobile WebView) or any Android browser:
+// used to pick the .apk update asset and enable phone-sized UI tweaks.
+function isAndroidApp(){ try{ return /Android/i.test(navigator.userAgent||'')||location.protocol.startsWith('tauri:')||location.origin.includes('tauri.localhost'); }catch(e){ return false; } }
+function isNativeAndroidApk(){ try{ return !!window.RelaxAndroid||location.protocol.startsWith('tauri:')||location.origin.includes('tauri.localhost'); }catch(e){ return false; } }
 
 // ---------- views ----------
 function go(view){
@@ -40,20 +44,20 @@ async function finishOnboarding(){ await api('/api/settings',{method:'POST',head
 
 // ---------- first-run only: guided tutorial + optional taste quiz ----------
 const FR_TUTORIAL=[
-  {icon:'sparkles',title:'For You learns your taste',body:'Play a few songs and tap Like or Skip. Relax’s private SmartRank then builds mixes around what you actually enjoy — different for every person, and tunable anytime in Settings.'},
+  {icon:'sparkles',title:'For You learns your taste',body:'Play a few songs and tap Like or Skip. Relaxâ€™s private SmartRank then builds mixes around what you actually enjoy â€” different for every person, and tunable anytime in Settings.'},
   {icon:'search',title:'Search your way',body:'Use the source menu next to search: All sources (YouTube, SoundCloud and the Archive included), your Local files, Radio, Internet Archive for free legal music, Podcasts, and YouTube Music. Paste any song link and it just plays. Filter by genre/author and sort on the results page.'},
-  {icon:'play',title:'A proper player, underneath',body:'Shuffle, repeat, seek, speed, volume, a sleep timer, favorites, and downloads for tracks you’re allowed to keep. EQ and loudness normalization live in Settings.'},
-  {icon:'library',title:'Your library',body:'Favorites, playlists you create and open, downloads (grab everything as one ZIP), recently played, your queue, and honest listening stats — all saved on this device and synced with your cloud account.'},
-  {icon:'plug',title:'Connections, in one click',body:'Add sources in Settings → Connections with no command line: radio presets, your local folder, or save your Spotify/SoundCloud/Google/Amazon app keys and press Login. Keys and sign-in tokens stay on this device only.'},
-  {icon:'cloud',title:'One cloud account',body:'Create a username + password (no email, no codes). Everything — profile, settings, favorites, connections — follows you when you log in anywhere. Customize your profile in Settings → Cloud.'},
-  {icon:'settings',title:'Make it yours',body:'Themes, liquid glass and 3D, colors, spacing, quality presets and every SmartRank weight are yours to tune. Appearance is cached on this device even before you log in. Found a bug? The sidebar’s Feedback button reaches us directly.'}
+  {icon:'play',title:'A proper player, underneath',body:'Shuffle, repeat, seek, speed, volume, a sleep timer, favorites, and downloads for tracks youâ€™re allowed to keep. EQ and loudness normalization live in Settings.'},
+  {icon:'library',title:'Your library',body:'Favorites, playlists you create and open, downloads (grab everything as one ZIP), recently played, your queue, and honest listening stats â€” all saved on this device and synced with your cloud account.'},
+  {icon:'plug',title:'Connections, in one click',body:'Add sources in Settings â†’ Connections with no command line: radio presets, your local folder, or save your Spotify/SoundCloud/Google/Amazon app keys and press Login. Keys and sign-in tokens stay on this device only.'},
+  {icon:'cloud',title:'One cloud account',body:'Create a username + password (no email, no codes). Everything â€” profile, settings, favorites, connections â€” follows you when you log in anywhere. Customize your profile in Settings â†’ Cloud.'},
+  {icon:'settings',title:'Make it yours',body:'Themes, liquid glass and 3D, colors, spacing, quality presets and every SmartRank weight are yours to tune. Appearance is cached on this device even before you log in. Found a bug? The sidebarâ€™s Feedback button reaches us directly.'}
 ];
 const FR_QUIZ=[
-  {id:'genres',type:'multi',title:'Which sounds do you love?',hint:'Tap any that fit — this tunes your recommendations.',options:['Pop','Rock','Jazz','Classical','Hip-Hop','Electronic','Lo-Fi','Ambient','Country','Podcasts & talk']},
+  {id:'genres',type:'multi',title:'Which sounds do you love?',hint:'Tap any that fit â€” this tunes your recommendations.',options:['Pop','Rock','Jazz','Classical','Hip-Hop','Electronic','Lo-Fi','Ambient','Country','Podcasts & talk']},
   {id:'mood',type:'single',title:'What do you mostly listen for?',hint:'Pick the closest one.',options:['Focus','Chill & relax','Energy','Wind down','Discover new']},
   {id:'discover',type:'range',title:'Familiar comfort, or new discoveries?',hint:'Slide toward whichever sounds more like you.'},
   {id:'quality',type:'single',title:'How hungry is your data plan?',hint:'Best quality uses more data but never downgrades a track.',options:['Data saver','Balanced','Best quality']},
-  {id:'podcasts',type:'single',title:'Into podcasts?',hint:'We’ll keep the Podcasts source front and center if yes.',options:['Yes please','Not really']}
+  {id:'podcasts',type:'single',title:'Into podcasts?',hint:'Weâ€™ll keep the Podcasts source front and center if yes.',options:['Yes please','Not really']}
 ];
 let frStage='tutorial',frIndex=0,frAnswers={genres:[],mood:'',discover:50,quality:'Balanced',podcasts:'Yes please'};
 function frStart(){ if(localStorage.getItem('relax.tutorial_done_v2'))return; frStage='tutorial'; frIndex=0; const el=document.getElementById('firstRun'); if(el)el.hidden=false; frRender(); }
@@ -64,7 +68,7 @@ function frRender(){
   if(!body)return;
   if(frStage==='tutorial'){
     const s=FR_TUTORIAL[frIndex];
-    kicker.textContent='Welcome to Relax — quick tour ('+(frIndex+1)+' of '+FR_TUTORIAL.length+')';
+    kicker.textContent='Welcome to Relax â€” quick tour ('+(frIndex+1)+' of '+FR_TUTORIAL.length+')';
     body.innerHTML=`<div class="fr-icon">${icon(s.icon,34)}</div><div class="fr-title" id="frTitle">${esc(s.title)}</div><p class="fr-bodytext">${esc(s.body)}</p>`;
     dots.textContent=(frIndex+1)+' / '+FR_TUTORIAL.length;
     back.style.visibility=frIndex?'visible':'hidden';
@@ -74,7 +78,7 @@ function frRender(){
     kicker.textContent='Optional: your taste ('+(frIndex+1)+' of '+FR_QUIZ.length+')';
     let inner=`<div class="fr-title" id="frTitle">${esc(q.title)}</div>`;
     if(q.type==='range'){
-      inner+=`<p class="fr-bodytext">Mostly familiar songs &nbsp;·&nbsp; mostly new discoveries</p><input type="range" min="0" max="100" value="${frAnswers.discover}" oninput="frAnswers.discover=+this.value" aria-label="Familiar to discover"><div class="row" style="justify-content:space-between"><span class="muted small">Familiar</span><span class="muted small">Discover</span></div>`;
+      inner+=`<p class="fr-bodytext">Mostly familiar songs &nbsp;Â·&nbsp; mostly new discoveries</p><input type="range" min="0" max="100" value="${frAnswers.discover}" oninput="frAnswers.discover=+this.value" aria-label="Familiar to discover"><div class="row" style="justify-content:space-between"><span class="muted small">Familiar</span><span class="muted small">Discover</span></div>`;
     }else{
       inner+='<div class="chips">'+q.options.map(o=>`<button class="chip fr-opt ${frIsSel(q,o)?'on':''}" onclick="frPick('${q.id}','${esc(o)}')">${esc(o)}</button>`).join('')+'</div>';
     }
@@ -114,7 +118,7 @@ async function applyQuizAnswers(){
     for(const k of Object.keys(qual))b.set(k,qual[k]);
     await api('/api/settings',{method:'POST',headers:H,body:b.toString()});
     localStorage.setItem('relax.quiz',JSON.stringify(frAnswers));
-    notify('Taste saved — For You will tune itself around it. Retune anytime in Settings.');
+    notify('Taste saved â€” For You will tune itself around it. Retune anytime in Settings.');
   }catch(e){}
 }
 async function finishFirstRun(withQuiz){
@@ -137,7 +141,7 @@ async function archiveDirectSearch(q,limit){
 }
 let lastSearchProv='all',lastSearchQ='',searchOffset=0,searchHasMore=false,artistOffset=30;
 async function archiveDirectResolve(id){ try{ const r=await fetch('https://archive.org/metadata/'+encodeURIComponent(id)); if(!r.ok)return ''; const j=await r.json(); const files=Array.isArray(j.files)?j.files:[]; for(const ext of ['.mp3','.ogg','.oga','.opus','.m4a','.aac','.flac','.wav']){ const f=files.find(x=>String((x&&x.name)||'').toLowerCase().endsWith(ext)&&!String(x.name).includes('_spectrogram')); if(f)return 'https://archive.org/download/'+encodeURIComponent(id)+'/'+String(f.name).split('/').map(encodeURIComponent).join('/'); } return ''; }catch(e){ return ''; } }
-async function search(){ const qRaw=$('#q').value.trim(); const prov=($('#qProvider')&&$('#qProvider').value)||'all'; const q=qRaw||(prov==='archive'?'music':prov==='podcast'?'comedy':''); if(await handlePasteLink(qRaw))return; lastSearchProv=prov; lastSearchQ=q; go('search'); const resEl=$('#results'); if(resEl)resEl.innerHTML='<p class="muted">Searching…</p>'; const btn=$('#searchBtn'); if(btn)btn.disabled=true;
+async function search(){ const qRaw=$('#q').value.trim(); const prov=($('#qProvider')&&$('#qProvider').value)||'all'; const q=qRaw||(prov==='archive'?'music':prov==='podcast'?'comedy':''); if(await handlePasteLink(qRaw))return; lastSearchProv=prov; lastSearchQ=q; go('search'); const resEl=$('#results'); if(resEl)resEl.innerHTML='<p class="muted">Searchingâ€¦</p>'; const btn=$('#searchBtn'); if(btn)btn.disabled=true;
   try{
     const fetchQ=(qq)=>prov==='lyrics'
       ? api('/api/search/lyrics?q='+encodeURIComponent(qq)+'&limit=30',{signal:signalTimeout(45000)})
@@ -170,7 +174,7 @@ async function search(){ const qRaw=$('#q').value.trim(); const prov=($('#qProvi
     }
     searchCache=Array.isArray(list)?list:[];
     searchOffset=Array.isArray(list)?list.length:0;searchHasMore=Array.isArray(list)&&list.length>=30;
-    const note=document.getElementById('searchNote'); if(note)note.textContent=lyricsNote+(usedQ!==q?`Showing related results for "${usedQ}" — exact "${q}" had few matches.`:'');
+    const note=document.getElementById('searchNote'); if(note)note.textContent=lyricsNote+(usedQ!==q?`Showing related results for "${usedQ}" â€” exact "${q}" had few matches.`:'');
     fillProviderFilter(); renderSearch();
     { let _pf=0; for(const t of (Array.isArray(list)?list:[])){ if((t.provider==='soundcloud'||t.provider==='archive')&&_pf<3){ prefetchTrack(t); _pf++; } } }
   }
@@ -187,7 +191,7 @@ function emptySearchMsg(){
   if(lastSearchProv==='lyrics')return `No song could be identified from those lyrics ("${esc(lastSearchQ)}"). Try a longer or exact lyric line, or switch the source back to All sources.`;
   if(lastSearchProv==='archive')return `No Archive matches for "${esc(lastSearchQ)}". Try fewer words (just the song title), or try Podcasts or YouTube Music.`;
   if(lastSearchProv==='podcast')return `No podcast episodes match "${esc(lastSearchQ)}". Try a show name or a topic, or try Internet Archive for music.`;
-  if(lastSearchProv==='ytmusic')return `No YouTube Music results for "${esc(lastSearchQ)}". Add a free YouTube Data API key in Settings → Connections → YouTube Music, or paste a YouTube Music link above — links need no key.`;
+  if(lastSearchProv==='ytmusic')return `No YouTube Music results for "${esc(lastSearchQ)}". Add a free YouTube Data API key in Settings â†’ Connections â†’ YouTube Music, or paste a YouTube Music link above â€” links need no key.`;
   return 'No results in this source. Try choosing <b>Internet Archive (free legal)</b> in the search bar for real public-domain / Creative Commons music, <b>Podcasts</b> for episodes, or <b>YouTube Music</b>.';
 }
 function renderSearch(){
@@ -225,14 +229,14 @@ function artHtml(t){ const c=coverFor(t); return `<div class="art">${c?`<img cla
 function fmtCount(n){ n=+n||0; if(n>=1e9)return (n/1e9).toFixed(1).replace(/\.0$/,'')+'B'; if(n>=1e6)return (n/1e6).toFixed(1).replace(/\.0$/,'')+'M'; if(n>=1e3)return (n/1e3).toFixed(1).replace(/\.0$/,'')+'K'; return ''+n; }
 function trackItem(t){
   return `<div class="item">
-    ${artHtml(t)}<div class="meta"><div class="t">${esc(t.title)}</div><div class="a">${t.artist?artistLinkHtml(t.artist):'Unknown artist'} · ${esc(t.source||t.provider)}</div></div>
+    ${artHtml(t)}<div class="meta"><div class="t">${esc(t.title)}</div><div class="a">${t.artist?artistLinkHtml(t.artist):'Unknown artist'} Â· ${esc(t.source||t.provider)}</div></div>
     <span class="badge">${esc((t.best_quality||'').toUpperCase())}</span>${t.popularity?`<span class="badge" title="Popularity (views / plays / downloads)">${fmtCount(t.popularity)}</span>`:''}<span class="badge">${t.ad_free?'no-ad':'see terms'}</span>
     <button class="primary" data-play>Play</button><button class="ghost" data-add title="Add to queue"><span data-icon="plus"></span></button><button class="ghost" data-dl title="Download (free; only what you're licensed to keep)"><span data-icon="download"></span></button></div>`;
 }
 function wireItems(root,list){
   root.querySelectorAll('.item').forEach((el,i)=>{ const b=el.querySelector('[data-play]'),a=el.querySelector('[data-add]'),d=el.querySelector('[data-dl]');
     if(b)b.onclick=()=>playTrack(list[i]); if(a)a.onclick=()=>addToQueue(list[i]); if(d)d.onclick=()=>downloadTrack(list[i]);
-    el.onmouseenter=()=>prefetchTrack(list[i]); el.addEventListener('touchstart',()=>prefetchTrack(list[i]),{passive:true}); });
+    el.onmouseenter=()=>prefetchTrack(list[i]); el.addEventListener('touchstart',()=>prefetchTrack(list[i]),{passive:true}); if(b)b.addEventListener('focus',()=>prefetchTrack(list[i])); });
 }
 
 // ---------- Artist profiles (click any artist name) ----------
@@ -251,7 +255,7 @@ function renderArtistTracks(){
   const listEl=document.getElementById('artistTracks'); if(!listEl)return;
   const sources=[...new Set(artistTracks.map(t=>t.source||t.provider).filter(Boolean))];
   const meta=document.getElementById('artistMeta');
-  if(meta)meta.textContent=artistTracks.length?`${artistTracks.length} tracks · ${sources.join(', ')}`:'No tracks found for this artist yet.';
+  if(meta)meta.textContent=artistTracks.length?`${artistTracks.length} tracks Â· ${sources.join(', ')}`:'No tracks found for this artist yet.';
   listEl.innerHTML=artistTracks.length?artistTracks.map(trackItem).join(''):'<p class="muted">No playable tracks found for this artist right now. Try the external profile links above.</p>';
   wireItems(listEl,artistTracks);
   const pa=document.getElementById('artistPlayAll');
@@ -259,14 +263,14 @@ function renderArtistTracks(){
 }
 async function openArtist(name){
   const clean=String(name||'').trim(); if(!clean)return;
-  if(artistKey(clean)==='unknown'){ notify('This artist is listed as Unknown — no profile available.',false); return; }
+  if(artistKey(clean)==='unknown'){ notify('This artist is listed as Unknown â€” no profile available.',false); return; }
   const panel=document.getElementById('artistPanel'); if(!panel)return;
   document.getElementById('artistName').textContent=clean;
   document.getElementById('artistAvatar').textContent=(clean[0]||'?').toUpperCase();
   const q=encodeURIComponent(clean);
-  document.getElementById('artistLinks').innerHTML=[['Spotify','https://open.spotify.com/search/'+q],['SoundCloud','https://soundcloud.com/search?q='+q],['YouTube Music','https://music.youtube.com/search?q='+q],['Wikipedia','https://en.wikipedia.org/w/index.php?search='+q]].map(([label,url])=>`<a class="chip" href="${url}" target="_blank" rel="noopener">${label} ↗</a>`).join('');
+  document.getElementById('artistLinks').innerHTML=[['Spotify','https://open.spotify.com/search/'+q],['SoundCloud','https://soundcloud.com/search?q='+q],['YouTube Music','https://music.youtube.com/search?q='+q],['Wikipedia','https://en.wikipedia.org/w/index.php?search='+q]].map(([label,url])=>`<a class="chip" href="${url}" target="_blank" rel="noopener">${label} â†—</a>`).join('');
   artistOffset=30; const amb=document.getElementById('artistMore'); if(amb)amb.hidden=false;
-  panel.hidden=false;
+  panel.hidden=false; syncFollowBtn();
   const seen=new Set(); artistTracks=[];
   const addTracks=(arr)=>{ for(const t of arr||[]){ const k=t.provider+'\u0000'+t.id; if(!seen.has(k)){ seen.add(k); artistTracks.push(t); } } };
   addTracks([...searchCache,...queue].filter(t=>sameArtist(t.artist,clean)));
@@ -293,7 +297,7 @@ async function loadMoreArtist(){
       const beforeCount=artistTracks.length;
       for(const t of filtered){ const k=t.provider+'\u0000'+t.id; if(!seen.has(k)){ seen.add(k); artistTracks.push(t); } }
       if(artistTracks.length===beforeCount){
-        // Page had no new exact-artist tracks — fall back to related songs from the page.
+        // Page had no new exact-artist tracks â€” fall back to related songs from the page.
         for(const t of more){ const k=t.provider+'\u0000'+t.id; if(!seen.has(k)){ seen.add(k); artistTracks.push(t); } }
       }
       renderArtistTracks();
@@ -302,11 +306,14 @@ async function loadMoreArtist(){
   }catch(e){}
   finally{ if(btn)btn.disabled=false; }
 }
+async function loadFollows(){ try{ const d=await api('/api/follows'); followedArtists=new Set((Array.isArray(d)?d:[]).map(x=>String(x).toLowerCase())); syncFollowBtn(); }catch(e){} }
+function syncFollowBtn(){ const name=(document.getElementById('artistName')?.textContent||'').trim(); const b=document.getElementById('artistFollowBtn'); if(!b)return; const on=followedArtists.has(name.toLowerCase()); b.textContent=on?'Following âœ“':'Follow'; b.className=on?'ghost':'primary'; b.setAttribute('aria-pressed',on?'true':'false'); }
+async function toggleFollowArtist(){ const name=(document.getElementById('artistName')?.textContent||'').trim(); if(!name)return; const on=!followedArtists.has(name.toLowerCase()); const r=await api('/api/follow',{method:'POST',headers:H,body:form({artist:name,on:String(on)})}); if(r&&r.ok){ if(on)followedArtists.add(name.toLowerCase()); else followedArtists.delete(name.toLowerCase()); syncFollowBtn(); notify(on?('Following '+name+' â€” SmartRank will favor their songs.'):('Unfollowed '+name+'.')); loadForYou('foryou'); } else notify((r&&r.error)||'Could not update follow.',false); }
 function closeArtist(){ const p=document.getElementById('artistPanel'); if(p)p.hidden=true; }
 document.addEventListener('click',e=>{ const b=e.target.closest?e.target.closest('.artist-link'):null; if(b){ e.preventDefault(); e.stopPropagation(); openArtist(b.dataset.artist||b.textContent); } });
 
 // ---------- SmartRank ----------
-function fyTile(r){ const t=r.track,why=(r.reasons||[]).slice(0,3).join(' · '); return `<div class="tile">${artHtml(t)}<div class="t">${esc(t.title)}</div><div class="a">${t.artist?artistLinkHtml(t.artist):''}</div><div class="small" style="color:var(--accent2);margin-top:4px">${esc(why)}</div></div>`; }
+function fyTile(r){ const t=r.track,why=(r.reasons||[]).slice(0,3).join(' Â· '); return `<div class="tile">${artHtml(t)}<div class="t">${esc(t.title)}</div><div class="a">${t.artist?artistLinkHtml(t.artist):''}</div><div class="small" style="color:var(--accent2);margin-top:4px">${esc(why)}</div></div>`; }
 function fyKey(r){ const t=(r&&r.track)||{}; const isrc=String(t.isrc||'').trim().toUpperCase(); if(isrc)return 'isrc:'+isrc; const norm=s=>String(s||'').toLowerCase().replace(/[^a-z0-9]+/g,' ').replace(/\s+/g,' ').trim(); return norm(t.title)+'|'+norm(t.artist); }
 function quizGenresParam(){ try{ const qz=JSON.parse(localStorage.getItem('relax.quiz')||'{}'); const gs=(qz.genres||[]).map(g=>String(g).toLowerCase()).filter(Boolean).slice(0,5); return gs.length?'&genres='+encodeURIComponent(gs.join(',')):''; }catch(e){ return ''; } }
 async function loadForYou(target){
@@ -351,7 +358,7 @@ async function loadMoreForYou(target){
   }catch(e){}
   finally{ if(btn)btn.disabled=false; }
 }
-async function loadProviders(){ const ps=await api('/api/providers');const el=$('#providers');if(!el)return;el.innerHTML=(Array.isArray(ps)?ps:[]).filter(p=>p.id!=='demo').map(p=>`<span class="chip">${esc(p.name)} <span class="muted small">${p.ad_free?'no-ad':'see terms'}${p.cache_allowed?' · cache':''}</span></span>`).join(''); }
+async function loadProviders(){ const ps=await api('/api/providers');const el=$('#providers');if(!el)return;el.innerHTML=(Array.isArray(ps)?ps:[]).filter(p=>p.id!=='demo').map(p=>`<span class="chip">${esc(p.name)} <span class="muted small">${p.ad_free?'no-ad':'see terms'}${p.cache_allowed?' Â· cache':''}</span></span>`).join(''); }
 
 // ---------- Web Audio graph (EQ + loudness + volume) ----------
 function ensureGraph(){
@@ -372,9 +379,8 @@ function ensureGraph(){
 }
 function setEQ(band,db){ if(eq[band])eq[band].gain.value=parseFloat(db)||0; }
 function setBalance(v){ const val=Math.max(-1,Math.min(1,parseFloat(v)||0)); if(eq.pan)eq.pan.pan.value=val; try{localStorage.setItem('relax.balance',String(val));}catch(e){} }
-function applyRate(){ const r=speed*pitchRate; audio().playbackRate=r; if(embedActive&&embedKind==='youtube'){ try{ document.getElementById('embedFrame')?.contentWindow.postMessage(JSON.stringify({event:'command',func:'setPlaybackRate',args:[r]}),'*'); }catch(e){} } }
-function setPitch(v){ pitchRate=Math.min(1.5,Math.max(0.5,parseFloat(v)||1)); try{localStorage.setItem('relax.pitch',String(pitchRate));}catch(e){} const l=document.getElementById('pitchVal'); if(l)l.textContent=pitchRate.toFixed(2)+'x'; const s=document.getElementById('eqPitch'); if(s&&Math.abs(parseFloat(s.value)-pitchRate)>1e-9)s.value=pitchRate; applyRate(); }
-function resetSound(){ ['eqBass','eqMid','eqTreble'].forEach(id=>{ const el=document.getElementById(id); if(el)el.value=0; }); setEQ('bass',0); setEQ('mid',0); setEQ('treble',0); const p=document.getElementById('eqPitch'); if(p)p.value=1; setPitch(1); const b=document.getElementById('eqBalance'); if(b)b.value=0; setBalance(0); }
+function applyRate(){ const r=speed; audio().playbackRate=r; if(embedActive&&embedKind==='youtube'){ try{ document.getElementById('embedFrame')?.contentWindow.postMessage(JSON.stringify({event:'command',func:'setPlaybackRate',args:[r]}),'*'); }catch(e){} } }
+function resetSound(){ ['eqBass','eqMid','eqTreble'].forEach(id=>{ const el=document.getElementById(id); if(el)el.value=0; }); setEQ('bass',0); setEQ('mid',0); setEQ('treble',0); const b=document.getElementById('eqBalance'); if(b)b.value=0; setBalance(0); }
 function setVolume(v){ const vol=parseFloat(v)||0; try{localStorage.setItem('relax.volume',String(vol));}catch(e){} if(embedActive){ try{ const f=document.getElementById('embedFrame'); if(embedKind==='youtube')f.contentWindow.postMessage(JSON.stringify({event:'command',func:'setVolume',args:[Math.round(vol*100)]}),'*'); else if(embedKind==='soundcloud')f.contentWindow.postMessage(JSON.stringify({method:'setVolume',value:Math.round(vol*100)}),'https://w.soundcloud.com'); }catch(e){} } const a=audio();a.volume=vol;if(gainNode&&!muted)gainNode.gain.value=vol; }
 function toggleMute(){
   if(embedActive){
@@ -397,11 +403,11 @@ function prepareAudio(url,t){ const plan=playbackPlan(url,t); let a=audio(); con
   if(plan.mode==='direct'){ a.removeAttribute('crossorigin'); }
   else{ if(plan.same)a.removeAttribute('crossorigin'); else a.setAttribute('crossorigin','anonymous'); ensureGraph(); if(actx&&actx.state==='suspended')actx.resume(); }
   return {audio:a,plan}; }
-function stopPlayback(resetTitle=true){ stopEmbed(); const a=audio(); if(a){ try{a.pause();}catch(e){} a.removeAttribute('src'); try{a.load();}catch(e){} } playing=false; const pb=$('#playBtn'); if(pb)pb.innerHTML=icon('play'); if(resetTitle){ const nt=$('#npTitle'),na=$('#npArtist'),q=$('#quality'),nimg=document.getElementById('npImg'); if(nt)nt.textContent='Nothing playing'; if(na)na.textContent='Pick a song'; if(q)q.textContent='—'; if(nimg){nimg.hidden=true;nimg.removeAttribute('src');} } }
+function stopPlayback(resetTitle=true){ stopEmbed(); const a=audio(); if(a){ try{a.pause();}catch(e){} a.removeAttribute('src'); try{a.load();}catch(e){} } playing=false; const pb=$('#playBtn'); if(pb)pb.innerHTML=icon('play'); if(resetTitle){ const nt=$('#npTitle'),na=$('#npArtist'),q=$('#quality'),nimg=document.getElementById('npImg'); if(nt)nt.textContent='Nothing playing'; if(na)na.textContent='Pick a song'; if(q)q.textContent='â€”'; if(nimg){nimg.hidden=true;nimg.removeAttribute('src');} } }
 
 // ---------- playback ----------
 function fmtTime(s){ s=Math.max(0,Math.floor(s||0));const m=Math.floor(s/60),x=s%60;return m+':'+String(x).padStart(2,'0'); }
-function setNowPlaying(t){ $('#npTitle').textContent=t.title||'—'; $('#npArtist').innerHTML=t.artist?artistLinkHtml(t.artist):''; const nimg=document.getElementById('npImg'); const c=coverFor(t); if(nimg){ if(c){ nimg.onerror=()=>{nimg.hidden=true;}; nimg.src=c; nimg.hidden=false; } else { nimg.hidden=true; nimg.removeAttribute('src'); } } if(!document.getElementById('lyricsPanel')?.hidden)fetchLyrics(); }
+function setNowPlaying(t){ $('#npTitle').textContent=t.title||'â€”'; $('#npArtist').innerHTML=t.artist?artistLinkHtml(t.artist):''; const nimg=document.getElementById('npImg'); const c=coverFor(t); if(nimg){ if(c){ nimg.onerror=()=>{nimg.hidden=true;}; nimg.src=c; nimg.hidden=false; } else { nimg.hidden=true; nimg.removeAttribute('src'); } } if(!document.getElementById('lyricsPanel')?.hidden)fetchLyrics(); }
 let embedActive=false,embedKind='',embedPaused=false,lastEmbedSrc='',lastEmbedTitle='';
 function embedKindOf(src){ const s=String(src||''); if(s.includes('youtube'))return 'youtube'; if(s.includes('w.soundcloud.com'))return 'soundcloud'; if(s.includes('open.spotify.com/embed'))return 'spotify'; return ''; }
 function ytEmbedUrl(id){
@@ -462,14 +468,14 @@ async function fetchOEmbed(pageUrl){
   return {title:j.title||'',author:j.author_name||'',thumb:j.thumbnail_url||'',embed:m?m[1]:''};
 }
 async function openOEmbed(t){
-  // Spotify's oEmbed endpoint is dead/CORS-blocked in browsers — build its official embed URL directly.
+  // Spotify's oEmbed endpoint is dead/CORS-blocked in browsers â€” build its official embed URL directly.
   const shost=(()=>{try{return new URL(t.id).hostname.toLowerCase();}catch(e){return '';}})();
   if(shost.includes('spotify.com')){
     const km=String(t.id).match(/open\.spotify\.com\/(track|album|playlist|episode)\/([A-Za-z0-9]+)/);
     if(km){ openEmbed('https://open.spotify.com/embed/'+km[1]+'/'+km[2]+'?utm_source=generator',t.title); return; }
   }
   if(shost.includes('soundcloud.com')&&!t._embed){
-    // Instant: the official widget resolves the page URL itself — don't wait for oEmbed.
+    // Instant: the official widget resolves the page URL itself â€” don't wait for oEmbed.
     openEmbed('https://w.soundcloud.com/player/?visual=true&url='+encodeURIComponent(t.id)+'&show_artwork=true&auto_play=true',t.title);
     fetchOEmbed(t.id).then(meta=>{ if(meta.thumb)t.art_url=meta.thumb; if(meta.title)t.title=meta.title; if(meta.author)t.artist=meta.author; if(meta.embed)t._embed=meta.embed; setNowPlaying(t); }).catch(()=>{});
     return;
@@ -523,17 +529,17 @@ function playQueueAt(i){ const t=queue[i]; if(!t)return; index=i; renderQueue();
 function addToQueue(t,playNow=false){ queue.push(t); if(playNow)index=queue.length-1; renderQueue(); }
 async function actuallyPlay(t){
   if(!t)return; stopEmbed(); playing=true;$('#playBtn').innerHTML=icon('pause');
-  $('#npTitle').textContent=t.title||'—';$('#npArtist').innerHTML=t.artist?artistLinkHtml(t.artist):''; updateFavButton();
+  $('#npTitle').textContent=t.title||'â€”';$('#npArtist').innerHTML=t.artist?artistLinkHtml(t.artist):''; updateFavButton();
   const nimg=document.getElementById('npImg'); if(nimg){ const c=coverFor(t); if(c){ nimg.onerror=()=>{nimg.hidden=true;}; nimg.src=c; nimg.hidden=false; } else { nimg.hidden=true; nimg.removeAttribute('src'); } }
   if(!document.getElementById('lyricsPanel')?.hidden)fetchLyrics();
   const body=playBody(t);
   let url='',stream=null;
-  // Instant paths: podcast/demo/local URLs are known upfront — play now, record history in the background.
+  // Instant paths: podcast/demo/local URLs are known upfront â€” play now, record history in the background.
   const fastUrl=t.provider==='podcast'&&/^https?:\/\//.test(t.id||'')?t.id:t.provider==='demo'?'/api/stream/demo/'+t.id:t.provider==='local'?'/api/stream/local?path='+encodeURIComponent(t.id||''):'';
   if(fastUrl){ url=fastUrl; stream={url,quality:t.best_quality||''}; api('/api/play',{method:'POST',headers:H,body}).catch(()=>{}); }
   else{ const r=await api('/api/play',{method:'POST',headers:H,body}); stream=r&&r.stream?r.stream:null; url=stream&&stream.url?stream.url:''; if(!url&&t.provider==='archive')url=await archiveDirectResolve(t.id);
     if(!url&&t.provider==='soundcloud'&&/^\d+$/.test(String(t.id||''))){ openEmbed(scWidgetUrl(t.id),t.title); playing=true;$('#playBtn').innerHTML=icon('pause'); widgetMsg('Playing via the SoundCloud widget (no full stream for this track).'); return; } }
-  $('#quality').textContent=url?(stream?.quality||'—'):'—';
+  $('#quality').textContent=url?(stream?.quality||'â€”'):'â€”';
   if(!url){ playing=false;$('#playBtn').innerHTML=icon('play'); notify((stream&&stream.error)||'This source cannot stream here. Try Local, Radio, YouTube Music, or Internet Archive.',false); return; }
   if(url.split('?')[0].toLowerCase().endsWith('.m3u8')){
     // HLS stream (SoundCloud now serves HLS transcodings only): play via hls.js
@@ -541,9 +547,9 @@ async function actuallyPlay(t){
     const a=audio(); a.removeAttribute('crossorigin'); a.removeAttribute('src'); a.load();
     let handled=false;
     if(window.Hls&&Hls.isSupported()){
-      try{ const hls=new Hls(); window.__relaxHls=hls; hls.attachMedia(a); hls.loadSource(url); hls.on(Hls.Events.MANIFEST_PARSED,()=>{ a.playbackRate=speed*pitchRate; a.play().catch(()=>{}); }); handled=true; }catch(e){}
+      try{ const hls=new Hls(); window.__relaxHls=hls; hls.attachMedia(a); hls.loadSource(url); hls.on(Hls.Events.MANIFEST_PARSED,()=>{ a.playbackRate=speed; a.play().catch(()=>{}); }); handled=true; }catch(e){}
     } else if(a.canPlayType('application/vnd.apple.mpegurl')){
-      a.src=url; a.playbackRate=speed*pitchRate; a.play().catch(()=>{}); handled=true;
+      a.src=url; a.playbackRate=speed; a.play().catch(()=>{}); handled=true;
     }
     if(handled){ prefetchNext(); loadForYou('foryou'); return; }
     if(t.provider==='soundcloud'&&/^\d+$/.test(String(t.id||''))){ openEmbed(scWidgetUrl(t.id),t.title); playing=true;$('#playBtn').innerHTML=icon('pause'); return; }
@@ -552,7 +558,7 @@ async function actuallyPlay(t){
   // Route through Web Audio only when the browser allows it (same-origin or CORS-friendly);
   // other external streams play directly so they are not silenced by the audio graph.
   const {audio:a,plan}=prepareAudio(url,t);
-  a.src=url; a.playbackRate=speed*pitchRate;
+  a.src=url; a.playbackRate=speed;
   const eqActive=['eqBass','eqMid','eqTreble'].some(id=>Math.abs(parseFloat(document.getElementById(id)?.value)||0)>0);
   if(plan.mode==='direct'&&eqActive)notify('EQ/loudness is unavailable for this stream (browser CORS limits); playing direct.',false);
   try{ await a.play(); }catch(e){ playing=false;$('#playBtn').innerHTML=icon('play'); notify('Playback was blocked or the stream failed. Press Play to try again.',false); }
@@ -562,9 +568,9 @@ async function actuallyPlay(t){
 function togglePlay(){ if(embedActive){ embedTogglePlay(); return; } const a=audio(); if(!a.getAttribute('src')){ if(queue[index])playQueueAt(index); return; } if(a.paused){ if(actx&&actx.state==='suspended')actx.resume(); a.play();playing=true;$('#playBtn').innerHTML=icon('pause');}else{a.pause();playing=false;$('#playBtn').innerHTML=icon('play');} }
 let autoplayOn=localStorage.getItem('relax.autoplay')!=='0';
 function setAutoplay(on){ autoplayOn=on; localStorage.setItem('relax.autoplay',on?'1':'0'); const b=document.getElementById('autoBtn'); if(b){ b.classList.toggle('on',on); b.setAttribute('aria-pressed',on?'true':'false'); } }
-function toggleAutoplay(){ setAutoplay(!autoplayOn); notify(autoplayOn?'Autoplay on — Relax picks what plays next.':'Autoplay off.'); }
+function toggleAutoplay(){ setAutoplay(!autoplayOn); notify(autoplayOn?'Autoplay on â€” Relax picks what plays next.':'Autoplay off.'); }
 function syncMaxQBtn(){ const b=document.getElementById('maxQBtn'); if(b){ b.classList.toggle('on',!!settings.max_quality); b.setAttribute('aria-pressed',settings.max_quality?'true':'false'); } const cb=document.getElementById('s_max_quality'); if(cb)cb.checked=!!settings.max_quality; const eq=document.getElementById('eqMaxQ'); if(eq)eq.checked=!!settings.max_quality; }
-async function toggleMaxQuality(){ settings.max_quality=!settings.max_quality; syncMaxQBtn(); await api('/api/settings',{method:'POST',headers:H,body:form({max_quality:settings.max_quality?'true':'false'})}); notify(settings.max_quality?'Max quality on — always the highest available source.':'Max quality off — balanced quality.'); }
+async function toggleMaxQuality(){ settings.max_quality=!settings.max_quality; syncMaxQBtn(); await api('/api/settings',{method:'POST',headers:H,body:form({max_quality:settings.max_quality?'true':'false'})}); notify(settings.max_quality?'Max quality on â€” always the highest available source.':'Max quality off â€” balanced quality.'); }
 async function upNext(){
   if(!autoplayOn){ stopPlayback(); return; }
   const cur=queue[index];
@@ -595,7 +601,7 @@ async function upNext(){
     return {t,s};
   }).filter(x=>x.s>-500);
   scored.sort((a,b)=>b.s-a.s);
-  const pick=scored[0]?.t; // deterministic best pick — Smart Play thinks, it doesn't roll dice
+  const pick=scored[0]?.t; // deterministic best pick â€” Smart Play thinks, it doesn't roll dice
   if(!pick){ stopPlayback(); return; }
   queue.push(pick); index=queue.length-1; renderQueue(); playQueueAt(index);
 }
@@ -658,7 +664,7 @@ async function fetchLyrics(){
   if(!t){ el.textContent='Play a song first.'; return; }
   const key=(t.provider||'')+':'+(t.id||'')+':'+(t.title||'');
   if(lyricsFor===key)return; lyricsFor=key;
-  el.textContent='Finding lyrics…';
+  el.textContent='Finding lyricsâ€¦';
   try{
     let j=null;
     // Strip video-title baggage ("Artist - Song (Official Video)") so lookups match the song itself.
@@ -761,17 +767,18 @@ async function setLyricsLang(lang){
   lyricsLang=lang;
   const modeEl=document.getElementById('lyrMode'); if(modeEl)modeEl.style.display=lang==='orig'?'none':'';
   const el=document.getElementById('lyricsText');
-  if(lyricsCur.lines.length&&lang!=='orig'){ if(el)el.textContent='Translating…'; await ensureTranslation(); }
+  if(lyricsCur.lines.length&&lang!=='orig'){ if(el)el.textContent='Translatingâ€¦'; await ensureTranslation(); }
   renderLyrics();
 }
 function setLyricsMode(m){ lyricsMode=m; renderLyrics(); }
 
 // ---------- self-update check (GitHub Releases; server-backed, startup + every 6h) ----------
-const APP_VERSION='0.1.3';
+const APP_VERSION='0.1.4';
 function cmpVer(a,b){ const pa=String(a).split('.').map(x=>parseInt(x)||0),pb=String(b).split('.').map(x=>parseInt(x)||0); for(let i=0;i<Math.max(pa.length,pb.length);i++){ const d=(pa[i]||0)-(pb[i]||0); if(d)return d; } return 0; }
-function pickUpdateAsset(assets){
+function pickUpdateAsset(assets,preferApk){
   const list=Array.isArray(assets)?assets:[];
   const usable=list.filter(a=>a&&a.browser_download_url&&!/downloader/i.test(a.name||''));
+  if(preferApk) return usable.find(a=>/\.apk$/i.test(a.name||''))||usable.find(a=>/setup/i.test(a.name||'')&&/\.exe$/i.test(a.name||''))||usable.find(a=>/\.zip$/i.test(a.name||''))||null;
   return usable.find(a=>/setup/i.test(a.name||'')&&/\.exe$/i.test(a.name||''))
     ||usable.find(a=>/install/i.test(a.name||'')&&/\.exe$/i.test(a.name||''))
     ||usable.find(a=>/\.msi$/i.test(a.name||''))
@@ -780,12 +787,23 @@ function pickUpdateAsset(assets){
     ||usable.find(a=>/\.zip$/i.test(a.name||''))
     ||null;
 }
+function installAndroidUpdate(j,st,silent){
+  const link=j.asset_url||j.release_url||'';
+  if(!link){ if(st)st.textContent='Release has no Android APK yet; open the release page.'; return; }
+  if(st)st.textContent='Update available: v'+(j.latest_version||'')+' â€” downloading Android APKâ€¦';
+  const bridge=window.RelaxAndroid||null;
+  try{
+    if(bridge&&bridge.canInstall&&!bridge.canInstall()){ bridge.openInstallPermission&&bridge.openInstallPermission(); notify('Allow Relax to install apps, then check for updates again.',false); return; }
+    if(bridge&&bridge.update){ const started=bridge.update(j.asset_url||link); if(started===false){ window.open(link,'_blank','noopener'); } return; }
+  }catch(e){}
+  try{ window.open(j.asset_url||link,'_blank','noopener'); }catch(e){ if(st)st.textContent='Tap â€œDownload updateâ€ for the Android APK.'; }
+}
 async function installUpdateNow(latest,st){
   try{
     const r=await api('/api/update/install',{method:'POST',headers:H,signal:signalTimeout(180000)});
     const already=r&&!r.ok&&String(r.error||'').includes('already in progress');
     if((r&&r.ok)||already){
-      if(st)st.textContent='Updating to v'+latest+' — restarting…';
+      if(st)st.textContent='Updating to v'+latest+' â€” restartingâ€¦';
       setTimeout(()=>{ try{window.close();}catch(e){} },900);
     }
   }catch(e){}
@@ -800,29 +818,38 @@ async function checkForUpdates(silent){
       else if(status.repo!==repo){ repo=status.repo; localStorage.setItem('relax.ghRepo',repo); const gh=document.getElementById('ghRepo'); if(gh)gh.value=repo; }
     }
     if(!repo){ if(st)st.textContent='Add your GitHub repo (owner/repo), publish a Release with Relax-Setup.exe attached, then press Save & check.'; return null; }
-    if(st)st.textContent='Checking GitHub…';
+    if(st)st.textContent='Checking GitHubâ€¦';
     let j=await api('/api/update/check?repo='+encodeURIComponent(repo));
     if(j&&j.ok)j._fromServer=true;
     if(!j||!j.ok){
       // Fallback: direct GitHub API (older server builds / static hosting).
       const r=await fetch('https://api.github.com/repos/'+repo+'/releases/latest',{headers:{Accept:'application/vnd.github+json'}});
-      if(!r.ok)throw new Error('GitHub HTTP '+r.status+' — check the repo is public and has a published Release');
+      if(!r.ok)throw new Error('GitHub HTTP '+r.status+' â€” check the repo is public and has a published Release');
       const raw=await r.json();
-      const asset=pickUpdateAsset(raw.assets);
+      const asset=pickUpdateAsset(raw.assets,isAndroidApp());
       const latest=String(raw.tag_name||'').replace(/^v/i,'');
       j={ok:true,repo,current_version:APP_VERSION,latest_version:latest,update_available:!!latest&&cmpVer(latest,APP_VERSION)>0,asset_name:asset?(asset.name||''):'' ,asset_url:asset?asset.browser_download_url:'',release_url:raw.html_url||''};
     }
     const current=j.current_version||APP_VERSION;
     const latest=j.latest_version||'';
     const avail=!!j.update_available;
-    if(st)st.textContent=j.error?('Update check failed: '+j.error):(avail?('Update available: v'+current+' → v'+latest):('You are up to date (v'+current+(latest?', latest: v'+latest:'')+').'));
+    if(st)st.textContent=j.error?('Update check failed: '+j.error):(avail?('Update available: v'+current+' â†’ v'+latest):('You are up to date (v'+current+(latest?', latest: v'+latest:'')+').'));
     if(link){
       const href=j.asset_url||j.release_url||'';
       if(avail&&href){ link.href=href; link.textContent='Download update ('+(j.asset_name||'installer')+')'; link.hidden=false; }
       else link.hidden=true;
     }
-    if(avail&&silent)notify('Update available: v'+latest+' — updating and restarting automatically.');
-    if(avail&&silent&&j._fromServer)installUpdateNow(latest,st);
+    if(avail){
+      if(isAndroidApp()){
+        if(silent)notify('Update available: v'+latest+' â€” downloading Android update.');
+        installAndroidUpdate(j,st,silent);
+      } else if(j._fromServer){
+        if(silent)notify('Update available: v'+latest+' â€” updating and restarting automatically.');
+        if(silent)installUpdateNow(latest,st); // auto restart+install; manual checks also show the link
+      } else if(silent){
+        notify('Update available: v'+latest+' â€” open Settings â†’ Updates to install.');
+      }
+    }
     return j;
   }catch(e){
     if(st)st.textContent='Update check failed: '+e.message;
@@ -847,7 +874,7 @@ async function loadPlaylists(){ const names=await api('/api/playlists');const el
   el.querySelectorAll('[data-open]').forEach(b=>b.onclick=()=>openPlaylist(b.dataset.open));el.querySelectorAll('[data-del]').forEach(b=>b.onclick=async()=>{await api('/api/playlist/delete',{method:'POST',headers:H,body:'name='+encodeURIComponent(b.dataset.del)});loadPlaylists();}); }
 async function createPlaylist(){ const n=$('#plName').value.trim();if(!n)return;await api('/api/playlist/create',{method:'POST',headers:H,body:'name='+encodeURIComponent(n)});loadPlaylists(); }
 async function openPlaylist(name){ const d=await api('/api/playlist?name='+encodeURIComponent(name));const list=Array.isArray(d)?d:[];const el=$('#lib-playlists');
-  el.innerHTML=`<button class="ghost" onclick="loadPlaylists()">← back</button><h3>${esc(name)}</h3>`+(list.length?list.map(t=>`<div class="item">${artHtml(t)}<div class="meta"><div class="t">${esc(t.title)}</div><div class="a">${esc(t.artist)}</div></div><button class="primary" data-p>Play</button></div>`).join(''):'<p class="muted">Empty.</p>');
+  el.innerHTML=`<button class="ghost" onclick="loadPlaylists()">â† back</button><h3>${esc(name)}</h3>`+(list.length?list.map(t=>`<div class="item">${artHtml(t)}<div class="meta"><div class="t">${esc(t.title)}</div><div class="a">${esc(t.artist)}</div></div><button class="primary" data-p>Play</button></div>`).join(''):'<p class="muted">Empty.</p>');
   el.querySelectorAll('[data-p]').forEach((b,i)=>b.onclick=()=>playTrack(norm(list[i]))); }
 async function loadDownloads(){ const d=await api('/api/downloads');const list=Array.isArray(d)?d:[];const el=$('#lib-downloads');
   el.innerHTML=(list.length?list.map(x=>`<div class="item"><div class="meta"><div class="t">${esc(x.name)}</div><div class="a">${x.bytes} bytes</div></div><a class="primary" style="padding:9px 14px;border-radius:12px" href="${x.url}" download>Download</a></div>`).join(''):'<p class="muted">No downloads yet. Press Download on a song.</p>')
@@ -863,8 +890,8 @@ async function downloadAllFavorites(){
   list.forEach((t,i)=>{ b.set('t'+i+'_provider',t.provider||'demo'); b.set('t'+i+'_id',t.id||''); b.set('t'+i+'_title',t.title||''); b.set('t'+i+'_cache_allowed',String(!!t.cache_allowed||t.provider==='demo'||t.provider==='local')); });
   const r=await api('/api/download/batch',{method:'POST',headers:H,body:b.toString()}); notify('Downloaded '+((r&&r.saved)||0)+' legal tracks. Get ZIP from Downloads.'); }
 async function loadRecents(){ const d=await api('/api/recents');const list=Array.isArray(d)?d:[];const el=$('#lib-recents');el.innerHTML=list.length?list.map(t=>`<div class="item">${artHtml(t)}<div class="meta"><div class="t">${esc(t.title)}</div><div class="a">${esc(t.artist)}</div></div><button class="primary" data-p>Play</button></div>`).join(''):'<p class="muted">Nothing played yet.</p>';el.querySelectorAll('[data-p]').forEach((b,i)=>b.onclick=()=>playTrack(norm(list[i]))); }
-async function loadStats(){ const s=await api('/api/stats');const el=$('#lib-stats');const top=a=>(a||[]).map(x=>`<li>${esc(x.name)} (${x.count})</li>`).join('')||'<li class="muted">—</li>';
-  el.innerHTML=`<div class="card"><h3>Your listening (local, honest)</h3><p>Plays: <b>${s.plays||0}</b> · Completes: <b>${s.completes||0}</b> · Likes: <b>${s.likes||0}</b> · Skips: <b>${s.skips||0}</b> · Unique: <b>${s.unique_tracks||0}</b></p><h4>Top artists</h4><ul>${top(s.top_artists)}</ul><h4>Top genres</h4><ul>${top(s.top_genres)}</ul></div>`; }
+async function loadStats(){ const s=await api('/api/stats');const el=$('#lib-stats');const top=a=>(a||[]).map(x=>`<li>${esc(x.name)} (${x.count})</li>`).join('')||'<li class="muted">â€”</li>';
+  el.innerHTML=`<div class="card"><h3>Your listening (local, honest)</h3><p>Plays: <b>${s.plays||0}</b> Â· Completes: <b>${s.completes||0}</b> Â· Likes: <b>${s.likes||0}</b> Â· Skips: <b>${s.skips||0}</b> Â· Unique: <b>${s.unique_tracks||0}</b></p><h4>Top artists</h4><ul>${top(s.top_artists)}</ul><h4>Top genres</h4><ul>${top(s.top_genres)}</ul></div>`; }
 function norm(t){ return {id:t.id,title:t.title,artist:t.artist,album:t.album||'',genre:t.genre||'',provider:t.provider||'demo',source:t.source||t.provider||'',ad_free:!!t.ad_free,cache_allowed:!!t.cache_allowed,duration_ms:t.duration_ms||0,isrc:t.isrc||'',art_url:t.art_url||'',best_quality:t.best_quality||'lossy320'}; }
 
 // ---------- sleep timer ----------
@@ -924,7 +951,7 @@ async function saveSettings(opts={}){ const b=new URLSearchParams(); const store
  }catch(e){ setStatus('Save failed: '+(e&&e.message||e),false); }
 }
 function setStatus(msg,ok){ const el=document.getElementById('saveStatus'); if(el){ el.textContent=msg; el.style.color=ok?'var(--accent)':'#e5484d'; } }
-// Appearance is cached on THIS device instantly — no login, no server needed. (Settings Save still syncs it to your cloud account.)
+// Appearance is cached on THIS device instantly â€” no login, no server needed. (Settings Save still syncs it to your cloud account.)
 function persistAppearanceLocal(sourceId){ const g=id=>document.getElementById(id); try{
   const theme=g('s_theme')?.value; if(theme){ localStorage.setItem('relax.theme',theme); applyTheme(theme); }
   const pairs=[['s_glass','relax.glass','checked'],['s_3d','relax.3d','checked'],['s_glass_blur','relax.glass_blur','value'],['s_glass_alpha','relax.glass_alpha','value'],['s_glass_sat','relax.glass_sat','value'],['s_tilt','relax.tilt','value'],['s_perspective','relax.perspective','value'],['s_shadow','relax.shadow','value'],['s_motion','relax.motion','value'],['s_radius','relax.radius','value'],['s_density','relax.density','value'],['s_font_scale','relax.font','value'],['s_sidebar_w','relax.sidebar','value'],['s_spacing','relax.spacing','value']];
@@ -980,7 +1007,7 @@ function applyLookPreset(name){
 }
 async function setNoAd(on){ settings.no_ad_mode=on;$('#noAdBtn').classList.toggle('on',on);await api('/api/no-ad',{method:'POST',headers:H,body:'on='+on});loadForYou('foryou'); }
 
-// ---------- profile customization (cloud account's profile, in Settings → Cloud) ----------
+// ---------- profile customization (cloud account's profile, in Settings â†’ Cloud) ----------
 async function loadCloudProfile(){
   const u=localStorage.getItem('relax.cloud'); const hint=document.getElementById('profileHint');
   if(!u){ if(hint)hint.textContent='Log in above, then make it yours. Saved to your cloud account.'; return; }
@@ -999,8 +1026,8 @@ async function saveCloudProfile(){
 }
 
 // ---------- cloud login (no verification) + sync ----------
-function cloudStatus(){ const el=document.getElementById('cloudStatus'); const u=localStorage.getItem('relax.cloud'); if(el)el.textContent=u?('Signed in as @'+u+' — your profile and sync follow you.'):'Not signed in. Create a cloud account or log in.'; loadCloudProfile(); }
-async function cloudRegister(){ const u=$('#cu').value.trim(),p=$('#cp').value; const r=await api('/api/cloud/register',{method:'POST',headers:H,body:form({username:u,password:p})}); if(r.username){currentUser=u;localStorage.setItem('relax.cloud',u);localStorage.setItem('relax.cloud_pass',p);cloudStatus();notify('Cloud account created — that\'s your one account for everything.');}else notify(r.error||'failed',false); }
+function cloudStatus(){ const el=document.getElementById('cloudStatus'); const u=localStorage.getItem('relax.cloud'); if(el)el.textContent=u?('Signed in as @'+u+' â€” your profile and sync follow you.'):'Not signed in. Create a cloud account or log in.'; loadCloudProfile(); }
+async function cloudRegister(){ const u=$('#cu').value.trim(),p=$('#cp').value; const r=await api('/api/cloud/register',{method:'POST',headers:H,body:form({username:u,password:p})}); if(r.username){currentUser=u;localStorage.setItem('relax.cloud',u);localStorage.setItem('relax.cloud_pass',p);cloudStatus();notify('Cloud account created â€” that\'s your one account for everything.');}else notify(r.error||'failed',false); }
 async function cloudLogin(){ const u=$('#cu').value.trim(),p=$('#cp').value; const r=await api('/api/cloud/login',{method:'POST',headers:H,body:form({username:u,password:p})}); if(r.username){currentUser=u;localStorage.setItem('relax.cloud',u);localStorage.setItem('relax.cloud_pass',p);cloudStatus();await reconnectAll();applyProfile(await api('/api/profile?user='+encodeURIComponent(u)));const sb=await api('/api/cloud/supabase/status');if(sb&&sb.configured){await supabaseSyncDown(true);}notify('Logged in. Your profile + saved connections restored'+(sb&&sb.configured?' (incl. Supabase)':'')+'.');loadConnections();}else notify(r.error||'failed',false); }
 function applyProfile(p){ if(!p||!p.username)return; const set=(id,v)=>{const d=document.getElementById(id);if(d&&v)d.value=v;}; set('p_display',p.display_name); set('p_bio',p.bio); set('p_avatar',p.avatar); if(p.theme){applyTheme(p.theme);localStorage.setItem('relax.theme',p.theme);} if(p.accent){applyAccent(p.accent);localStorage.setItem('relax.accent',p.accent);const c=document.getElementById('p_accent');if(c&&/^#[0-9a-fA-F]{6}$/.test(p.accent))c.value=p.accent;} }
 function cloudLogout(){ currentUser=''; localStorage.removeItem('relax.cloud');localStorage.removeItem('relax.cloud_pass');cloudStatus(); }
@@ -1030,7 +1057,7 @@ async function saveSupabase(){
   if(!id){ if(st)st.textContent='Paste your Supabase Project ID first (owner setup).'; return; }
   const r=await api('/api/cloud/supabase/config',{method:'POST',headers:H,body:form({id})});
   if(!r||!r.saved){ if(st)st.textContent='Could not save ID: '+((r&&r.error)||'unknown'); return; }
-  if(st)st.textContent='ID saved. Checking…';
+  if(st)st.textContent='ID saved. Checkingâ€¦';
   const t=await api('/api/cloud/supabase/test',{method:'POST',headers:H});
   if(st)st.textContent=(t&&t.ok)?'Connected to your Supabase. Sync up/down now reaches every device.':'Saved. '+((t&&(t.detail||t.error))||'Sync will use this server until setup is complete.');
 }
@@ -1051,6 +1078,7 @@ async function supabaseSyncUp(){
     ['profile',await api('/api/profile?user='+encodeURIComponent(u))],
     ['connections',await api('/api/connections?user='+encodeURIComponent(u))],
     ['favorites',await api('/api/favorites')],
+    ['follows',await api('/api/follows')],
     ['history',await api('/api/recents')]
   ];
   let ok=0,bad=0;
@@ -1069,6 +1097,8 @@ async function supabaseSyncDown(silent){
   if(pr&&pr.ok&&pr.data){ try{ const p=JSON.parse(pr.data); applyProfile(p); if(p.accent)applyAccent(p.accent); await api('/api/profile',{method:'POST',headers:H,body:form({username:u,display_name:p.display_name||'',bio:p.bio||'',accent:p.accent||'#0b7d6b',avatar:p.avatar||'',theme:p.theme||''})}); applied++; }catch(e){} }
   const cn=await api('/api/cloud/supabase/pull?user='+encodeURIComponent(u)+'&kind=connections');
   if(cn&&cn.ok&&cn.data){ try{ const list=JSON.parse(cn.data); await api('/api/connections/set',{method:'POST',headers:H,body:form({user:u,list:JSON.stringify(list)})}); await reconnectAll(); applied++; }catch(e){} }
+  const fl=await api('/api/cloud/supabase/pull?user='+encodeURIComponent(u)+'&kind=follows');
+  if(fl&&fl.ok&&fl.data){ try{ const list=JSON.parse(fl.data); await api('/api/follows/set',{method:'POST',headers:H,body:form({names:JSON.stringify(Array.isArray(list)?list:[])})}); await loadFollows(); applied++; }catch(e){} }
   const msg='Cloud sync down: applied '+applied+' bundle(s).';
   if(st)st.textContent=msg;
   if(!silent){ notify(msg,applied>0); loadSettingsUI(); loadConnections(); }
@@ -1098,7 +1128,7 @@ async function loadConnections(){
     `<button class="chip" onclick="go('search');const p=document.getElementById('qProvider');if(p)p.value='archive';const q=document.getElementById('q');if(q)q.focus();">Internet Archive <span class="muted small">free legal</span></button>`
   ].join('');
   const presetChips=radioPresets.map((r,i)=>`<button class="chip" title="${esc(r.genre)}" onclick="addRadioPreset(${i})">${esc(r.name)}</button>`).join('')||'<span class="muted small">Presets need the app server.</span>';
-  const stationRows=radioStations.length?radioStations.map(s=>`<div class="item"><div class="meta"><div class="t">${esc(s.name)} <span class="tag ${s.ad_free?'free':''}">${s.ad_free?'commercial-free':'radio'}</span></div><div class="a">${esc(s.genre)}</div><div class="small muted" style="word-break:break-all">${esc(s.url)}</div></div><button class="primary" onclick="playRadio('${esc(s.id)}')">Play</button><button class="ghost" onclick="removeRadio('${esc(s.id)}')">Remove</button></div>`).join(''):'<p class="muted small">No stations yet — add a preset or paste a stream URL below.</p>';
+  const stationRows=radioStations.length?radioStations.map(s=>`<div class="item"><div class="meta"><div class="t">${esc(s.name)} <span class="tag ${s.ad_free?'free':''}">${s.ad_free?'commercial-free':'radio'}</span></div><div class="a">${esc(s.genre)}</div><div class="small muted" style="word-break:break-all">${esc(s.url)}</div></div><button class="primary" onclick="playRadio('${esc(s.id)}')">Play</button><button class="ghost" onclick="removeRadio('${esc(s.id)}')">Remove</button></div>`).join(''):'<p class="muted small">No stations yet â€” add a preset or paste a stream URL below.</p>';
 
   const quickConnect=['ytmusic','soundcloud','spotify','amazon'].map(pid=>{
     const label=pid==='ytmusic'?'Connect YouTube Music':pid==='soundcloud'?'Connect SoundCloud':pid==='spotify'?'Connect Spotify':'Connect Amazon';
@@ -1107,13 +1137,13 @@ async function loadConnections(){
   const acct=list.filter(p=>['spotify','soundcloud','amazon','generic','ytmusic'].includes(p.provider)).map(p=>{
     const on=savedSet.has(p.provider)||p.configured;
     const signed=!!p.oauth_connected;
-    const tag=signed?'<span class="tag free">signed in</span>':(p.oauth_token_expired?'<span class="tag">sign-in expired — log in again</span>':(on?'<span class="tag free">ready</span>':((p.provider==='ytmusic'||p.provider==='soundcloud')?'<span class="tag free">works without sign-in</span>':(p.provider==='generic'?'<span class="tag">key needed</span>':'<span class="tag">sign-in needed</span>'))));
+    const tag=signed?'<span class="tag free">signed in</span>':(p.oauth_token_expired?'<span class="tag">sign-in expired â€” log in again</span>':(on?'<span class="tag free">ready</span>':((p.provider==='ytmusic'||p.provider==='soundcloud')?'<span class="tag free">works without sign-in</span>':(p.provider==='generic'?'<span class="tag">key needed</span>':'<span class="tag">sign-in needed</span>'))));
     let fields='';
     if(p.provider==='generic'){
       fields=`<div class="row"><input type="password" id="key_${p.provider}" placeholder="Paste ${esc(p.name)} app key (stays on this device)" style="max-width:340px"></div>`;
     } else {
-      const apiKeyRow=p.provider==='ytmusic'?`<div class="row"><input type="password" id="apikey_ytmusic" placeholder="YouTube API key (easiest — optional)" style="max-width:320px"></div>`:'';
-      const summaryTxt=p.has_client_id?'App keys saved on this device — tap to change them':'Developer setup (owner only — most people never need this)';
+      const apiKeyRow=p.provider==='ytmusic'?`<div class="row"><input type="password" id="apikey_ytmusic" placeholder="YouTube API key (easiest â€” optional)" style="max-width:320px"></div>`:'';
+      const summaryTxt=p.has_client_id?'App keys saved on this device â€” tap to change them':'Developer setup (owner only â€” most people never need this)';
       fields=`<details id="setup_${p.provider}" style="margin-top:4px"><summary class="small muted"><b>${summaryTxt}</b></summary>`
         +`<ol class="small muted" style="margin:6px 0 6px 18px;padding:0">${setupStepsHtml(p.provider)}</ol>`
         +apiKeyRow
@@ -1122,7 +1152,7 @@ async function loadConnections(){
         +`<div class="small muted" style="margin-top:4px">Redirect URI: <code id="redir_${p.provider}" style="word-break:break-all">${esc(p.redirect_uri||'')}</code> <button class="ghost" type="button" onclick="copyRedirect('${p.provider}')">Copy</button></div>`
         +`</details>`
         +`<div class="small muted" style="margin-top:4px">Sign-in opens in your Windows default browser (${esc(p.default_browser||'default browser')}) and Relax detects completion automatically.</div>`
-        +`<div class="small muted" style="margin-top:6px">After approving sign-in, if Relax did not finish automatically, paste the full callback URL here:</div><div class="row" style="margin-top:4px"><input type="text" id="cb_${p.provider}" placeholder="Paste callback URL (…/oauth/callback/…?code=…&state=…)" style="max-width:380px"><button class="ghost" onclick="oauthFinish('${p.provider}')">Finish login</button></div>`
+        +`<div class="small muted" style="margin-top:6px">After approving sign-in, if Relax did not finish automatically, paste the full callback URL here:</div><div class="row" style="margin-top:4px"><input type="text" id="cb_${p.provider}" placeholder="Paste callback URL (â€¦/oauth/callback/â€¦?code=â€¦&state=â€¦)" style="max-width:380px"><button class="ghost" onclick="oauthFinish('${p.provider}')">Finish login</button></div>`
         +`<div id="oauthmsg_${p.provider}" class="small muted" style="margin-top:4px"></div>`;
     }
     const loginBtn=p.oauth_login?`<button class="primary" onclick="oauthLogin('${p.provider}')">${esc(oauthLoginLabel(p.provider))}</button>`:'';
@@ -1132,18 +1162,18 @@ async function loadConnections(){
 
   el.innerHTML=`
     <div style="margin-bottom:10px">
-      <h4 class="small">Step 1 — Add a source (no keys needed)</h4>
+      <h4 class="small">Step 1 â€” Add a source (no keys needed)</h4>
       <div class="chips">${easyBits}</div>
-      <h4 class="small" style="margin-top:12px">Commercial-free radio (SomaFM) — no keys, no ads</h4>
+      <h4 class="small" style="margin-top:12px">Commercial-free radio (SomaFM) â€” no keys, no ads</h4>
       <div class="chips">${presetChips}</div>
-      <div class="row" style="margin-top:8px"><input type="text" id="radio_name" placeholder="Station name" style="max-width:170px"><input type="text" id="radio_url" placeholder="…or paste any public audio stream URL (.mp3 / .pls / .m3u)" style="max-width:430px"><button class="primary" onclick="addRadioCustom()">Add &amp; play</button></div>
+      <div class="row" style="margin-top:8px"><input type="text" id="radio_name" placeholder="Station name" style="max-width:170px"><input type="text" id="radio_url" placeholder="â€¦or paste any public audio stream URL (.mp3 / .pls / .m3u)" style="max-width:430px"><button class="primary" onclick="addRadioCustom()">Add &amp; play</button></div>
       <div id="radioHint" class="small muted"></div>
       <h4 class="small" style="margin-top:12px">Your stations</h4>
       <div class="list">${stationRows}</div>
     </div>
     <div style="border-top:1px solid var(--line);padding-top:10px">
-      <h4 class="small">Step 2 — Connect your own accounts (optional; needs your app keys)</h4>
-      <p class="muted small">Signing in is optional — SoundCloud and YouTube Music already work with no account. To sign in: press <b>Login</b>, approve in the window that opens, done. The first time only, a provider may need a free developer app key — follow the numbered steps under that provider once, then it’s one-click forever. Keys stay <b>on this device only</b>. If sign-in doesn’t finish by itself, paste the callback URL into the field under that provider. YouTube plays via its official embed; Amazon sign-in proves your account but Amazon Music's catalog API stays restricted. <b>Spotify can search but cannot stream raw audio</b> (needs Spotify's own player + your Premium). Provider ads <b>cannot be removed</b>.</p>
+      <h4 class="small">Step 2 â€” Connect your own accounts (optional; needs your app keys)</h4>
+      <p class="muted small">Signing in is optional â€” SoundCloud and YouTube Music already work with no account. To sign in: press <b>Login</b>, approve in the window that opens, done. The first time only, a provider may need a free developer app key â€” follow the numbered steps under that provider once, then itâ€™s one-click forever. Keys stay <b>on this device only</b>. If sign-in doesnâ€™t finish by itself, paste the callback URL into the field under that provider. YouTube plays via its official embed; Amazon sign-in proves your account but Amazon Music's catalog API stays restricted. <b>Spotify can search but cannot stream raw audio</b> (needs Spotify's own player + your Premium). Provider ads <b>cannot be removed</b>.</p>
       <div class="chips" style="margin:8px 0">${quickConnect}</div>
       <div class="list">${acct}</div>
     </div>`;
@@ -1151,27 +1181,27 @@ async function loadConnections(){
 function setupStepsHtml(provider){
   const dev={
     spotify:['https://developer.spotify.com/dashboard','Spotify developer dashboard'],
-    soundcloud:['https://soundcloud.com/you/apps','SoundCloud “Your apps” page'],
+    soundcloud:['https://soundcloud.com/you/apps','SoundCloud â€œYour appsâ€ page'],
     ytmusic:['https://console.cloud.google.com/apis/credentials','Google Cloud credentials page'],
     amazon:['https://developer.amazon.com/apps-and-services/console','Amazon developer console'],
   }[provider]||['https://example.com','developer page'];
   const link=`<a href="${dev[0]}" target="_blank" rel="noopener">${dev[1]}</a>`;
-  if(provider==='ytmusic')return `<li>Open ${link} (create or pick a project first), then enable <b>YouTube Data API v3</b>.</li><li>Create an OAuth client ID (Web application) and add the Redirect URI below.</li><li>Copy the Client ID + Secret here, press <b>Save keys</b>, then <b>Login with Google</b> — after that it’s one-click.</li>`;
+  if(provider==='ytmusic')return `<li>Open ${link} (create or pick a project first), then enable <b>YouTube Data API v3</b>.</li><li>Create an OAuth client ID (Web application) and add the Redirect URI below.</li><li>Copy the Client ID + Secret here, press <b>Save keys</b>, then <b>Login with Google</b> â€” after that itâ€™s one-click.</li>`;
   if(provider==='amazon')return `<li>Open ${link} and create an app with <b>Login with Amazon</b> (make a security profile).</li><li>Add the Redirect URI below to that security profile.</li><li>Copy its Client ID + Secret here, press <b>Save keys</b>, then <b>Login with Amazon</b>.</li>`;
   const keyBits=provider==='spotify'?'Copy the Client ID here (add the Secret too if your app gave you one)':'Copy the Client ID + Client Secret here';
-  return `<li>Open ${link} and create a free app (any name you like).</li><li>In the app settings, add the Redirect URI below.</li><li>${keyBits}, press <b>Save keys</b>, then <b>${esc(oauthLoginLabel(provider))}</b> — after that it’s one-click.</li>`;
+  return `<li>Open ${link} and create a free app (any name you like).</li><li>In the app settings, add the Redirect URI below.</li><li>${keyBits}, press <b>Save keys</b>, then <b>${esc(oauthLoginLabel(provider))}</b> â€” after that itâ€™s one-click.</li>`;
 }
 async function copyRedirect(provider){
   const el=document.getElementById('redir_'+provider);
   const txt=el?el.textContent.trim():'';
-  try{ await navigator.clipboard.writeText(txt); setProviderMsg(provider,'Redirect URI copied — paste it into your app settings.',true); }
+  try{ await navigator.clipboard.writeText(txt); setProviderMsg(provider,'Redirect URI copied â€” paste it into your app settings.',true); }
   catch(e){ setProviderMsg(provider,'Copy this Redirect URI into your app settings: '+txt,false); }
 }
 function easyHint(p){
-  if(p.provider==='spotify')return 'Optional sign-in. You can also paste any Spotify link into search — it just plays, no sign-in needed.';
+  if(p.provider==='spotify')return 'Optional sign-in. You can also paste any Spotify link into search â€” it just plays, no sign-in needed.';
   if(p.provider==='soundcloud')return 'SoundCloud search + playback already work with NO keys (public SoundCloud search). To also sign in your own account: paste your SoundCloud Client ID + Secret, press Save keys, add the redirect URI below in your SoundCloud app, then Login with SoundCloud. Streaming still depends on each track\'s permission.';
-  if(p.provider==='amazon')return 'Optional sign-in only — Amazon Music playback stays restricted (no public API for players like Relax).';
-  if(p.provider==='local')return 'Set a folder in Settings → Local music, then press Test. Always works, no keys.';
+  if(p.provider==='amazon')return 'Optional sign-in only â€” Amazon Music playback stays restricted (no public API for players like Relax).';
+  if(p.provider==='local')return 'Set a folder in Settings â†’ Local music, then press Test. Always works, no keys.';
   if(p.provider==='radio')return 'Pick a commercial-free preset or paste any public stream URL. Plays instantly, no keys.';
   if(p.provider==='archive')return 'Choose "Internet Archive" in the search bar for public-domain / Creative Commons music. Legal and ad-free; many tracks downloadable. Needs network.';
   if(p.provider==='podcast')return 'Choose "Podcasts" in the search bar and search any show or topic. Episodes play instantly; creators\' baked-in ads may remain. Needs network.';
@@ -1191,7 +1221,7 @@ function oauthLoginLabel(provider){
   return 'Login';
 }
 async function addRadioPreset(i){ const r=radioPresets[i]; if(!r)return; const res=await api('/api/radio/add',{method:'POST',headers:H,body:form({name:r.name,url:r.url})}); if(res&&res.id){ setStatus('Added '+res.name,true); await loadConnections(); playRadio(res.id); } else { setStatus((res&&res.error)||'Could not add station',false); } }
-async function addRadioCustom(){ const name=document.getElementById('radio_name').value.trim()||'My station'; const url=document.getElementById('radio_url').value.trim(); const hint=document.getElementById('radioHint'); if(!url){ if(hint)hint.textContent='Paste a stream URL first.'; return; } const res=await api('/api/radio/add',{method:'POST',headers:H,body:form({name,url})}); if(res&&res.id){ if(hint)hint.textContent='Added — playing '+res.name; await loadConnections(); playRadio(res.id); } else if(hint){ hint.textContent=(res&&res.error)||'Could not add (check URL / network).'; } }
+async function addRadioCustom(){ const name=document.getElementById('radio_name').value.trim()||'My station'; const url=document.getElementById('radio_url').value.trim(); const hint=document.getElementById('radioHint'); if(!url){ if(hint)hint.textContent='Paste a stream URL first.'; return; } const res=await api('/api/radio/add',{method:'POST',headers:H,body:form({name,url})}); if(res&&res.id){ if(hint)hint.textContent='Added â€” playing '+res.name; await loadConnections(); playRadio(res.id); } else if(hint){ hint.textContent=(res&&res.error)||'Could not add (check URL / network).'; } }
 function playRadio(id){ const s=radioStations.find(x=>x.id===id); if(!s){ return; } playTrack({id:s.id,title:s.name,artist:'Live radio',album:s.genre||'Radio',genre:s.genre||'Radio',provider:'radio',source:'Radio',ad_free:!!s.ad_free,cache_allowed:false,duration_ms:0,isrc:''}); }
 async function removeRadio(id){ await api('/api/radio/remove',{method:'POST',headers:H,body:form({id})}); await loadConnections(); }
 async function doConnect(provider,silent){
@@ -1222,9 +1252,9 @@ function startOauthPoll(provider){
       const st=await api('/api/oauth/status?provider='+encodeURIComponent(provider));
       if(st&&st.oauth_connected){
         clearInterval(window[key]);
-        notify('Signed in — provider connected.');
+        notify('Signed in â€” provider connected.');
         await loadConnections();
-        setProviderMsg(provider,'Signed in automatically — your account is connected on this device. Press Test to verify.',true);
+        setProviderMsg(provider,'Signed in automatically â€” your account is connected on this device. Press Test to verify.',true);
       }
     }catch(e){}
   },2000);
@@ -1232,7 +1262,7 @@ function startOauthPoll(provider){
 window.addEventListener('message',e=>{
   if(e.origin===location.origin&&e.data&&e.data.type==='relax-oauth-done'){
     loadConnections();
-    if(e.data.status==='done')notify('Provider signed in — connected.');
+    if(e.data.status==='done')notify('Provider signed in â€” connected.');
   }
 });
 async function oauthLogin(provider){
@@ -1243,7 +1273,7 @@ async function oauthLogin(provider){
   let popup=null;
   try{ popup=window.open('about:blank','_blank'); }catch(e){ popup=null; }
   const closePopup=()=>{ try{ if(popup&&!popup.closed)popup.close(); }catch(e){} };
-  setProviderMsg(provider,'Opening sign-in for '+oauthLoginLabel(provider)+'… approve it in the new window/tab, then come back here and press Test. If no window opens, use “Paste the callback URL” below after approving in any browser tab.',true);
+  setProviderMsg(provider,'Opening sign-in for '+oauthLoginLabel(provider)+'â€¦ approve it in the new window/tab, then come back here and press Test. If no window opens, use â€œPaste the callback URLâ€ below after approving in any browser tab.',true);
   try{
     const saved=await doConnect(provider,true);
     if(saved&&saved.error&&!saved.saved){ closePopup(); setProviderMsg(provider,'Could not save keys: '+saved.error,false); return; }
@@ -1256,15 +1286,15 @@ async function oauthLogin(provider){
       let navigated=false;
       if(popup){ try{ popup.location.href=r.auth_url; navigated=!popup.closed; }catch(e){ navigated=false; } }
       if(navigated){
-        setProviderMsgHtml(provider,'Approve sign-in in the new tab that just opened, then return here and press Test. Redirect URI: '+esc(r.redirect_uri||'')+' · '+link,true);
+        setProviderMsgHtml(provider,'Approve sign-in in the new tab that just opened, then return here and press Test. Redirect URI: '+esc(r.redirect_uri||'')+' Â· '+link,true);
       } else if(r.opened){
-        setProviderMsgHtml(provider,'Sign-in opened in your default browser. Approve it there, then return here and press Test. Redirect URI: '+esc(r.redirect_uri||'')+' · '+link,true);
+        setProviderMsgHtml(provider,'Sign-in opened in your default browser. Approve it there, then return here and press Test. Redirect URI: '+esc(r.redirect_uri||'')+' Â· '+link,true);
       } else {
-        setProviderMsgHtml(provider,'Click to open sign-in, approve there, then return here and press Test. Redirect URI: '+esc(r.redirect_uri||'')+' · '+link,true);
+        setProviderMsgHtml(provider,'Click to open sign-in, approve there, then return here and press Test. Redirect URI: '+esc(r.redirect_uri||'')+' Â· '+link,true);
       }
-      startOauthPoll(provider); // auto-detect completion (callback/postMessage/poll) — no manual paste needed in the normal flow
+      startOauthPoll(provider); // auto-detect completion (callback/postMessage/poll) â€” no manual paste needed in the normal flow
       setStatus('Provider sign-in opened. Approve it, then press Test. Redirect URI: '+(r.redirect_uri||''),true);
-      notify('Provider sign-in opened — approve it, then come back here.');
+      notify('Provider sign-in opened â€” approve it, then come back here.');
     } else {
       closePopup();
       const setupEl=document.getElementById('setup_'+provider); if(setupEl)setupEl.open=true;
@@ -1280,9 +1310,9 @@ async function oauthLogin(provider){
 async function oauthFinish(provider){
   const el=document.getElementById('cb_'+provider);
   const val=el?el.value.trim():'';
-  if(!val){ const m='Paste the full callback URL from your browser address bar first (it contains code=…&state=…).'; setStatus(m,false); setProviderMsg(provider,m,false); return; }
+  if(!val){ const m='Paste the full callback URL from your browser address bar first (it contains code=â€¦&state=â€¦).'; setStatus(m,false); setProviderMsg(provider,m,false); return; }
   const r=await api('/api/oauth/exchange',{method:'POST',headers:H,body:form({provider,callback_url:val})});
-  if(r&&r.ok){ setStatus('Signed in — press Test to verify. Your refresh token is stored only on this device.',true); notify('Signed in. Press Test to verify.'); loadConnections(); }
+  if(r&&r.ok){ setStatus('Signed in â€” press Test to verify. Your refresh token is stored only on this device.',true); notify('Signed in. Press Test to verify.'); loadConnections(); }
   else { const msg=(r&&r.error)||'unknown error'; setStatus('Could not finish login: '+msg,false); setProviderMsg(provider,'Could not finish login: '+msg,false); notify('Could not finish login: '+msg,false); }
 }
 async function oauthRefresh(provider){
@@ -1290,7 +1320,7 @@ async function oauthRefresh(provider){
   if(r&&r.ok){ setStatus('Token refreshed.',true); } else { setStatus('Refresh failed: '+((r&&r.error)||'unknown error')+'. Press Login again.',false); }
   loadConnections();
 }
-async function testProvider(provider){ const r=await api('/api/provider/test',{method:'POST',headers:H,body:form({provider})}); const msg=(r&&r.detail)||'no result'; setStatus((r&&r.ok?'[OK] ':'[!] ')+msg, !!(r&&r.ok)); notify((r&&r.ok?'OK: ':'Not ready: ')+msg,!!(r&&r.ok)); await loadConnections(); }
+async function testProvider(provider){ setStatus('Testingâ€¦',true); const r=await api('/api/provider/test',{method:'POST',headers:H,body:form({provider}),signal:signalTimeout(60000)}); const msg=(r&&r.detail)||'no result (connection lost â€” is the app server running?)'; setStatus((r&&r.ok?'[OK] ':'[!] ')+msg, !!(r&&r.ok)); notify((r&&r.ok?'OK: ':'Not ready: ')+msg,!!(r&&r.ok)); await loadConnections(); }
 async function disconnectProvider(provider){
   const user=localStorage.getItem('relax.cloud')||currentUser||'guest';
   if(['spotify','soundcloud','ytmusic','amazon'].includes(provider)){
@@ -1308,7 +1338,7 @@ async function sendFeedback(){
   const msg=document.getElementById('fb_message')?.value.trim()||''; const st=document.getElementById('fbStatus');
   if(!msg){ notify('Write a short message first.',false); return; }
   const r=await api('/api/feedback',{method:'POST',headers:H,body:form({name:document.getElementById('fb_name')?.value||'',email:document.getElementById('fb_email')?.value||'',rating:document.getElementById('fb_rating')?.value||'',message:msg})});
-  if(r&&r.ok){ document.getElementById('fb_message').value=''; const note=r.delivered?'Feedback sent — thank you!':'Feedback saved — thank you!'; if(st)st.textContent=note; notify(note); }
+  if(r&&r.ok){ document.getElementById('fb_message').value=''; const note=r.delivered?'Feedback sent â€” thank you!':'Feedback saved â€” thank you!'; if(st)st.textContent=note; notify(note); }
   else { const err=(r&&r.error)||'unknown error'; if(st)st.textContent='Could not send yet: '+err; notify('Could not send feedback yet.',false); }
 }
 
@@ -1319,7 +1349,7 @@ function trialDismiss(){ const el=document.getElementById('trialPopup'); if(el)e
 function trialGoPremium(){ trialDismiss(); go('premium'); }
 
 // ---------- premium + donate (honest scaffolds; everything free right now) ----------
-async function renderPremium(){const i=await api('/api/premium');$('#premiumCard').innerHTML=`<p><b>Relax Premium — $0.10 one-time (lifetime)</b> · optional; everything's free right now.</p><p class="muted small">${esc(i.honesty||'')}</p><ul><li>Max-quality + no downgrade</li><li>Automatic routing</li><li>Strict No-Ad + ad-block</li><li>Larger/faster cache</li></ul><button class="primary" onclick="activatePremium()">Activate (scaffold)</button> <button class="ghost" onclick="go('donate')">Pay $0.10 in Bitcoin</button><p class="muted small">No real payment processed here — the Bitcoin button opens the payment page (wallet-to-wallet; Premium doesn't unlock automatically).</p>`; maybeShowTrialPopup(); }
+async function renderPremium(){const i=await api('/api/premium');$('#premiumCard').innerHTML=`<p><b>Relax Premium â€” $0.10 one-time (lifetime)</b> Â· optional; everything's free right now.</p><p class="muted small">${esc(i.honesty||'')}</p><ul><li>Max-quality + no downgrade</li><li>Automatic routing</li><li>Strict No-Ad + ad-block</li><li>Larger/faster cache</li></ul><button class="primary" onclick="activatePremium()">Activate (scaffold)</button> <button class="ghost" onclick="go('donate')">Pay $0.10 in Bitcoin</button><p class="muted small">No real payment processed here â€” the Bitcoin button opens the payment page (wallet-to-wallet; Premium doesn't unlock automatically).</p>`; maybeShowTrialPopup(); }
 async function activatePremium(){await api('/api/premium',{method:'POST',headers:H,body:'on=true'});notify('Scaffold. No real payment.');}
 let btcPriceUsd=null;
 async function renderDonate(){
@@ -1339,7 +1369,7 @@ async function renderDonate(){
         <div class="chips">${[0.10,1,5,10].map(v=>`<button class="chip" onclick="btcPreset(${v})">$${v.toFixed(2)}</button>`).join('')}</div>
         <p class="muted small" id="btcConv">Enter an amount to build a payment link with the exact BTC total.</p>
         <div class="row"><a id="btcPayLink" class="primary" style="padding:9px 14px;border-radius:999px;text-decoration:none" href="${esc(uri)}">Open in wallet app</a></div>
-        <p class="muted small"><b>Bitcoin payments can't be reversed</b> — please double-check the address before sending. QR image is generated by qrserver.com from this address. Donations don't unlock Premium automatically; everything in Relax is free either way.</p>
+        <p class="muted small"><b>Bitcoin payments can't be reversed</b> â€” please double-check the address before sending. QR image is generated by qrserver.com from this address. Donations don't unlock Premium automatically; everything in Relax is free either way.</p>
       </div>
     </div>`;
   loadBtcPrice();
@@ -1361,7 +1391,7 @@ function btcAmountChanged(){
   const link=document.getElementById('btcPayLink'); if(link)link.href=uri;
   const qr=document.getElementById('btcQr'); if(qr)qr.src='https://api.qrserver.com/v1/create-qr-code/?size=220x220&margin=8&data='+encodeURIComponent(uri);
   const c=document.getElementById('btcConv');
-  if(c){ if(usd>0&&btc>0)c.textContent=`$${usd.toFixed(2)} ≈ ${btc.toFixed(8)} BTC (1 BTC ≈ $${Math.round(btcPriceUsd).toLocaleString()})`; else if(usd>0)c.textContent='Live BTC price unavailable right now — your wallet will let you enter the USD amount or convert it.'; else c.textContent='Enter an amount to build a payment link with the exact BTC total.'; }
+  if(c){ if(usd>0&&btc>0)c.textContent=`$${usd.toFixed(2)} â‰ˆ ${btc.toFixed(8)} BTC (1 BTC â‰ˆ $${Math.round(btcPriceUsd).toLocaleString()})`; else if(usd>0)c.textContent='Live BTC price unavailable right now â€” your wallet will let you enter the USD amount or convert it.'; else c.textContent='Enter an amount to build a payment link with the exact BTC total.'; }
 }
 function btcPreset(v){ const el=document.getElementById('donAmt'); if(el){ el.value=v; btcAmountChanged(); loadBtcPrice(); } }
 async function copyBtc(){
@@ -1438,7 +1468,7 @@ function installEmbedListener(){
           : lastEmbedSrc.replace('https://www.youtube.com/embed/','https://www.youtube-nocookie.com/embed/');
         if(alt&&alt!==lastEmbedSrc){ openEmbed(alt,lastEmbedTitle); window.__embedRetryAlt=true; return; }
       }
-      widgetMsg('YouTube could not play this video (blocked or unavailable) — skipping.');
+      widgetMsg('YouTube could not play this video (blocked or unavailable) â€” skipping.');
       if(queue.length>1)next(); else { playing=false; $('#playBtn').innerHTML=icon('play'); }
       return;
     }
@@ -1468,13 +1498,12 @@ function wireAudioElement(a){ const el=a||audio(); if(!el||el.dataset.relaxWired
   el.addEventListener('timeupdate',()=>{ if(el.duration){$('#seek').value=Math.floor(1000*el.currentTime/el.duration);$('#tCur').textContent=fmtTime(el.currentTime);$('#tDur').textContent=fmtTime(el.duration);} updateLyricsHighlight(el.currentTime); });
   el.addEventListener('play',()=>{playing=true;$('#playBtn').innerHTML=icon('pause');});
   el.addEventListener('pause',()=>{playing=false;$('#playBtn').innerHTML=icon('play');});
-  el.addEventListener('error',()=>{ if(el.getAttribute('src')){ playing=false;$('#playBtn').innerHTML=icon('play'); notify('Could not play this stream. It may be offline or blocking playback — try another source.',false); } });
+  el.addEventListener('error',()=>{ if(el.getAttribute('src')){ playing=false;$('#playBtn').innerHTML=icon('play'); notify('Could not play this stream. It may be offline or blocking playback â€” try another source.',false); } });
 }
 function wireAudioControls(){
   $('#seek').addEventListener('input',e=>{ const a=audio(); if(a.duration)a.currentTime=(e.target.value/1000)*a.duration; });
   $('#volume').addEventListener('input',e=>setVolume(e.target.value));
   ['#eqBass','#eqMid','#eqTreble'].forEach((sel,i)=>{const el=$(sel);if(el)el.addEventListener('input',()=>{ if(!srcNode){ const a=audio(); if(a.getAttribute('src')){ const plan=playbackPlan(a.src,queue[index]); if(plan.mode==='graph'){ prepareAudio(a.src,queue[index]); } } } setEQ(['bass','mid','treble'][i],el.value); });});
-  const pitchEl=$('#eqPitch'); if(pitchEl){ pitchEl.value=pitchRate; pitchEl.addEventListener('input',()=>setPitch(pitchEl.value)); const pl=document.getElementById('pitchVal'); if(pl)pl.textContent=pitchRate.toFixed(2)+'x'; }
   const balEl=$('#eqBalance'); if(balEl){ const savedBal=parseFloat(localStorage.getItem('relax.balance'))||0; balEl.value=savedBal; balEl.addEventListener('input',()=>setBalance(balEl.value)); }
   const mqEl=$('#eqMaxQ'); if(mqEl)mqEl.addEventListener('change',()=>{ if(!!settings.max_quality!==mqEl.checked)toggleMaxQuality(); });
 }
@@ -1484,11 +1513,12 @@ function syncPlayerHeight(){ const p=document.getElementById('player'); if(p)doc
 function esc(s){return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
 
 // keyboard shortcuts
-document.addEventListener('keydown',e=>{ if(e.target.tagName==='INPUT'||e.target.tagName==='SELECT')return; if(e.key==='/'){e.preventDefault();document.getElementById('q')?.focus();return;}if(e.code==='Space'){e.preventDefault();togglePlay();} if(e.key==='ArrowRight')next(); if(e.key==='ArrowLeft')prev(); if(e.key==='m')toggleMute(); });
+document.addEventListener('keydown',e=>{ if(e.target.tagName==='INPUT'||e.target.tagName==='SELECT')return; if(e.key==='/'){e.preventDefault();document.getElementById('q')?.focus();return;}if(e.code==='Space'){ if(e.target.tagName==='BUTTON'||e.target.tagName==='A')return; e.preventDefault();togglePlay(); } if(e.key==='ArrowRight')next(); if(e.key==='ArrowLeft')prev(); if(e.key==='m')toggleMute(); });
 
 // ---------- init ----------
 (async function init(){
-  localStorage.removeItem('relax.user'); // legacy local account removed — cloud account only
+  if(isAndroidApp())document.body.classList.add('android-app');
+  localStorage.removeItem('relax.user'); // legacy local account removed â€” cloud account only
   if(!localStorage.getItem('relax.first_run_unix'))localStorage.setItem('relax.first_run_unix',String(Math.floor(Date.now()/1000)));
   const preTheme=localStorage.getItem('relax.theme'); if(preTheme)applyTheme(preTheme); applyCustom(); // locally-cached appearance applies instantly, no login needed
   settings=await api('/api/settings');
@@ -1499,9 +1529,9 @@ document.addEventListener('keydown',e=>{ if(e.target.tagName==='INPUT'||e.target
   if(settings.onboarding_done&&!localStorage.getItem('relax.tutorial_done_v2'))localStorage.setItem('relax.tutorial_done_v2','1'); // returning users: never show the first-run flow
   if(!settings.onboarding_done)frStart(); // brand-new installs only
   const oauthParam=new URLSearchParams(location.search).get('oauth');
-  if(oauthParam){ history.replaceState(null,'',location.pathname); setTimeout(()=>{ go('settings'); setTimeout(()=>document.getElementById('connectionsCard')?.scrollIntoView({behavior:'smooth',block:'start'}),100); notify(oauthParam==='done'?'Provider signed in — press Test to verify your connection.':'Sign-in was cancelled or did not finish. Press Login to try again.',oauthParam==='done'); },350); }
+  if(oauthParam){ history.replaceState(null,'',location.pathname); setTimeout(()=>{ go('settings'); setTimeout(()=>document.getElementById('connectionsCard')?.scrollIntoView({behavior:'smooth',block:'start'}),100); notify(oauthParam==='done'?'Provider signed in â€” press Test to verify your connection.':'Sign-in was cancelled or did not finish. Press Login to try again.',oauthParam==='done'); },350); }
   checkForUpdates(true); // once per app restart only (the server runs its one-shot auto-update too); no polling
-  wireAudio();installEmbedListener();{ const sv=parseFloat(localStorage.getItem('relax.volume')); if(!isNaN(sv)){ const ve=document.getElementById('volume'); if(ve)ve.value=sv; setVolume(sv); } }setAutoplay(autoplayOn);syncPlayerHeight();window.addEventListener('resize',syncPlayerHeight);if(window.ResizeObserver)new ResizeObserver(syncPlayerHeight).observe($('#player'));refreshFavorites();loadForYou('foryou');loadProviders();loadSettingsUI();
+  wireAudio();installEmbedListener();{ const sv=parseFloat(localStorage.getItem('relax.volume')); if(!isNaN(sv)){ const ve=document.getElementById('volume'); if(ve)ve.value=sv; setVolume(sv); } }setAutoplay(autoplayOn);syncPlayerHeight();window.addEventListener('resize',syncPlayerHeight);if(window.ResizeObserver)new ResizeObserver(syncPlayerHeight).observe($('#player'));refreshFavorites();loadFollows();loadForYou('foryou');loadProviders();loadSettingsUI();
   document.querySelectorAll('#view-settings input, #view-settings select').forEach(el=>{ el.addEventListener('input',e=>persistAppearanceLocal(e.target.id)); el.addEventListener('change',e=>persistAppearanceLocal(e.target.id)); });
   $('#searchBtn').onclick=search;$('#q').addEventListener('keydown',e=>{if(e.key==='Enter')search();});
   $('#noAdBtn').onclick=()=>setNoAd(!$('#noAdBtn').classList.contains('on'));

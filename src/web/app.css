@@ -184,3 +184,19 @@ body[data-view="settings"] .savebar{display:flex}
 .fr-icon{font-size:34px;color:var(--accent);margin:10px 0 2px}
 .fr-title{font-size:20px;font-weight:800;margin:6px 0;letter-spacing:-.01em}
 .fr-bodytext{color:var(--muted);line-height:1.65;margin:6px 0}
+/* Android APK WebView + coarse pointers: comfortable touch targets and phone layout */
+body.android-app{-webkit-tap-highlight-color:transparent}
+body.android-app button,body.android-app select,body.android-app input[type=search],body.android-app .tab,body.android-app .side-item{min-height:44px}
+body.android-app input[type=range]{min-height:32px}
+body.android-app .lyrics-panel{left:12px;right:12px;width:auto}
+body.android-app .embed-box.watch{left:12px;right:12px;width:auto}
+@media(max-width:560px){
+  body.android-app .grid{grid-template-columns:repeat(auto-fill,minmax(128px,1fr))}
+  body.android-app .topbar{padding:8px 10px}
+  body.android-app .search{flex-wrap:wrap}
+  body.android-app .search input[type=search]{flex:1 1 100%;font-size:16px}
+  body.android-app .sidebar .tab,body.android-app .sidebar .side-item{padding:10px 14px}
+}
+@media(pointer:coarse){
+  button,select,input[type=search]{min-height:40px}
+}

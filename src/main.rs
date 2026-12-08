@@ -628,16 +628,18 @@ fn provider_test(app: &App, provider: &str) -> (bool, String) {
             }
         }
         "soundcloud" => {
-            if let Ok(tok) = oauth::user_access_token("soundcloud") {
-                match crate::http::curl_get("https://api.soundcloud.com/me", &[("Authorization".into(), format!("OAuth {tok}")), ("Accept".into(), "application/json; charset=utf-8".into())]) {
+            let oauth_result: Option<(bool, String)> = match oauth::user_access_token("soundcloud") {
+                Ok(tok) => match crate::http::curl_get("https://api.soundcloud.com/me", &[("Authorization".into(), format!("OAuth {tok}")), ("Accept".into(), "application/json; charset=utf-8".into())]) {
                     Ok(body) if body.contains("\"username\"") => {
                         let who = crate::json::json_str(&body, "username").unwrap_or_else(|| "your account".into());
-                        (true, format!("SoundCloud signed in as {who} (OAuth). Official search is enabled; streaming depends on provider permission + network."))
+                        Some((true, format!("SoundCloud signed in as {who} (OAuth). Official search is enabled; streaming depends on provider permission + network.")))
                     }
-                    Ok(_) => (false, "SoundCloud token is present but the profile check failed. Press Login with SoundCloud again.".into()),
-                    Err(e) => (false, format!("Could not reach SoundCloud: {e}")),
-                }
-            } else if !provider::SoundCloudProvider::new().search("relax", 1).is_empty() {
+                    _ => None,
+                },
+                Err(_) => None,
+            };
+            if let Some(r) = oauth_result { r } else if !provider::SoundCloudProvider::new().search("relax", 1).is_empty()
+                || { std::thread::sleep(std::time::Duration::from_millis(500)); !provider::SoundCloudProvider::new().search("relax", 1).is_empty() } {
                 (true, "SoundCloud search works with NO keys (public SoundCloud search) and playback resolves real streams. Press Login with SoundCloud to also sign in your own account (OAuth).".into())
             } else if let Ok(tok) = oauth::soundcloud_access_token() {
                 match crate::http::curl_get("https://api.soundcloud.com/tracks?q=relax&limit=1&access=playable", &[("Authorization".into(), format!("OAuth {tok}")), ("Accept".into(), "application/json; charset=utf-8".into())]) {
@@ -660,22 +662,21 @@ fn provider_test(app: &App, provider: &str) -> (bool, String) {
             }
         }
         "ytmusic" => {
-            if let Ok(tok) = oauth::user_access_token("ytmusic") {
-                match crate::http::curl_get("https://www.googleapis.com/youtube/v3/channels?part=snippet&mine=true", &[("Authorization".into(), format!("Bearer {tok}"))]) {
+            let oauth_result: Option<(bool, String)> = match oauth::user_access_token("ytmusic") {
+                Ok(tok) => match crate::http::curl_get("https://www.googleapis.com/youtube/v3/channels?part=snippet&mine=true", &[("Authorization".into(), format!("Bearer {tok}"))]) {
                     Ok(body) if body.contains("\"title\"") => {
                         let who = crate::json::json_str(&body, "title").unwrap_or_else(|| "your channel".into());
-                        (true, format!("Signed in with Google as {who} (OAuth). YouTube Music search is live via the official Data API; playback uses YouTube's official embed."))
+                        Some((true, format!("Signed in with Google as {who} (OAuth). YouTube Music search is live via the official Data API; playback uses YouTube's official embed.")))
                     }
-                    Ok(_) => (false, "Google token is present but the channel check failed. Press Login with Google again.".into()),
-                    Err(e) => (false, format!("Could not reach YouTube: {e}")),
-                }
-            } else if !env_set("YOUTUBE_API_KEY") && oauth::client_config("ytmusic").api_key.trim().is_empty() {
-                if !provider::YouTubeMusicProvider::new().search("relax", 1).is_empty() {
-                    (true, "YouTube Music works with NO key (keyless search). Paste a free YouTube Data API key or press Login with Google only if you want official Data API search instead.".into())
-                } else {
-                    (false, format!("YouTube search did not answer just now. Paste a free YouTube Data API key in Connections → YouTube Music, or save a Google OAuth Client ID + Secret and press Login with Google. Redirect URI to register: {}. You can also paste any YouTube Music link into search — that needs no key.", oauth::redirect_uri("ytmusic")))
-                }
-            } else {
+                    _ => None,
+                },
+                Err(_) => None,
+            };
+            if let Some(r) = oauth_result { r }
+            else if !provider::YouTubeMusicProvider::new().search("relax", 1).is_empty()
+                || { std::thread::sleep(std::time::Duration::from_millis(500)); !provider::YouTubeMusicProvider::new().search("relax", 1).is_empty() } {
+                (true, "YouTube Music works with NO key (keyless search). Paste a free YouTube Data API key or press Login with Google only if you want official Data API search instead.".into())
+            } else if env_set("YOUTUBE_API_KEY") || !oauth::client_config("ytmusic").api_key.trim().is_empty() {
                 let key = { let k = std::env::var("YOUTUBE_API_KEY").unwrap_or_default(); if k.trim().is_empty() { oauth::client_config("ytmusic").api_key } else { k } };
                 let url = "https://www.googleapis.com/youtube/v3/search?part=snippet&type=video&videoCategoryId=10&maxResults=1&q=relax&key=".to_string() + &crate::http::url_encode(key.trim());
                 match crate::http::curl_get(&url, &[]) {
@@ -683,6 +684,8 @@ fn provider_test(app: &App, provider: &str) -> (bool, String) {
                     Ok(_) => (false, "Reached YouTube but the key may be invalid or the API disabled. Check the key in Connections.".into()),
                     Err(e) => (false, format!("Could not reach YouTube: {e}")),
                 }
+            } else {
+                (false, format!("YouTube search did not answer just now (temporary). You can also paste a free YouTube Data API key in Connections → YouTube Music, save a Google OAuth Client ID + Secret and press Login with Google, or paste any YouTube Music link into search — links need no key. Redirect URI to register: {}.", oauth::redirect_uri("ytmusic")))
             }
         }
         "amazon" => {
@@ -1391,7 +1394,7 @@ impl RecommendQuery {
 
 /// A structured candidate plan, rather than loose search strings. Keeping the
 /// intended artist/genre lets us reject provider results that drifted off-topic.
-fn recommend_query_plan(history: &[HistoryEntry], quiz_genres: &[String]) -> Vec<RecommendQuery> {
+fn recommend_query_plan(history: &[HistoryEntry], quiz_genres: &[String], followed_artists: &[String]) -> Vec<RecommendQuery> {
     let artists = top_history_values(history, true, 4);
     let genres = top_history_values(history, false, 2);
     let mut queries: Vec<RecommendQuery> = Vec::new();
@@ -1399,6 +1402,9 @@ fn recommend_query_plan(history: &[HistoryEntry], quiz_genres: &[String]) -> Vec
     if let Some(last) = history.iter().rev().find(|h| matches!(h.action, Action::Play | Action::Complete | Action::Like | Action::Queue)) {
         let artist = last.track.artist.trim().to_string();
         if !artist.is_empty() { queries.push(RecommendQuery::artist_query(&artist)); }
+    }
+    for artist in followed_artists.iter().take(4) {
+        if !artist.trim().is_empty() { queries.push(RecommendQuery::artist_query(artist)); }
     }
     for artist in &artists {
         queries.push(RecommendQuery::artist_query(artist));
@@ -1900,7 +1906,8 @@ fn route(app: &App, method: &str, path: &str, query: &[(String, String)], body: 
                 std::thread::spawn(move || musicbrainz_genres_for_artists(&arts))
             };
             {
-                let queries = recommend_query_plan(&history, &quiz_genres);
+                let followed_artists = load_follows(&app);
+                let queries = recommend_query_plan(&history, &quiz_genres, &followed_artists);
                 let local_dir = { let s = app.settings.lock().unwrap(); if s.local_music_dir.trim().is_empty() { std::env::var("RELAX_MUSIC").unwrap_or_else(|_| "music".into()) } else { s.local_music_dir.clone() } };
                 let local_provider = provider::LocalProvider::new(&local_dir);
                 for query in &queries {
@@ -2004,7 +2011,8 @@ fn route(app: &App, method: &str, path: &str, query: &[(String, String)], body: 
             let registry_ref = &app.registry;
             let search_fn = |term: &str, n: usize| -> Vec<Track> { registry_ref.search_all(term, n) };
 
-            let ranked = smartrank::recommend_with_knowledge_and_quiz(&candidates, &history, account::now_unix(), limit + offset, &weights, no_ad_only, false, &search_fn, &mb_genres, &quiz_genres);
+            let followed_artists = load_follows(&app);
+            let ranked = smartrank::recommend_with_knowledge_and_quiz(&candidates, &history, account::now_unix(), limit + offset, &weights, no_ad_only, false, &search_fn, &mb_genres, &quiz_genres, &followed_artists);
             let out: Vec<String> = ranked.iter().skip(offset).take(limit).map(|r| {
                 let reasons: Vec<String> = r.reasons.iter().map(|x| format!("\"{}\"", json::esc(x))).collect();
                 format!("{{\"track\":{},\"score\":{:.4},\"reasons\":[{}],\"source_pick\":\"{}\"}}",
@@ -2296,6 +2304,33 @@ fn route(app: &App, method: &str, path: &str, query: &[(String, String)], body: 
         ("POST", "/api/playlist/delete") => { let name=safe_name(&f("name")); let _=std::fs::remove_file(app.data_dir.join("playlists").join(format!("{name}.tsv"))); ok_json("{\"ok\":true}".to_string()) }
 
         // ---- favorites (local, persisted) ----
+        ("GET", "/api/follows") => { let items: Vec<String> = load_follows(&app).iter().map(|n| format!("\"{}\"", json::esc(n))).collect(); ok_json(format!("[{}]", items.join(","))) }
+        ("POST", "/api/follow") => {
+            let artist = f("artist").trim().to_string();
+            let on = f("on") == "true" || f("on") == "1";
+            if artist.is_empty() || artist.chars().count() > 120 {
+                json_resp(400, format!("{{{}}}", json::kv("error", "artist is required")))
+            } else {
+                let mut list = load_follows(&app);
+                let key = artist.to_lowercase();
+                if on {
+                    if !list.iter().any(|x| x.to_lowercase() == key) { list.push(artist.clone()); }
+                } else {
+                    list.retain(|x| x.to_lowercase() != key);
+                }
+                match save_follows(&app, &list) {
+                    Ok(_) => { let items: Vec<String> = list.iter().map(|n| format!("\"{}\"", json::esc(n))).collect(); ok_json(format!("{{{},{},{},\"list\":[{}]}}", json::kb("ok", true), json::kb("following", on), json::kv("artist", &artist), items.join(","))) }
+                    Err(e) => json_resp(500, format!("{{{}}}", json::kv("error", &e))),
+                }
+            }
+        }
+        ("POST", "/api/follows/set") => {
+            let names = parse_json_string_array(&f("names"));
+            match save_follows(&app, &names) {
+                Ok(_) => ok_json(format!("{{{},{}}}", json::kb("ok", true), json::kn("count", names.len() as i64))),
+                Err(e) => json_resp(500, format!("{{{}}}", json::kv("error", &e))),
+            }
+        }
         ("GET", "/api/favorites") => { ok_json(format!("[{}]", read_tsv_lines(&app.data_dir.join("favorites.tsv")).join(","))) }
         ("POST", "/api/favorite") => {
             let path=app.data_dir.join("favorites.tsv");
@@ -2829,6 +2864,71 @@ fn load_history_recent(path: &PathBuf, limit: usize) -> Vec<HistoryEntry> {
         }
     }
     out.into_iter().collect()
+}
+
+/// Followed ("friended") artists: one name per line in data/follows.tsv.
+/// SmartRank treats follows as the strongest explicit taste signal.
+fn load_follows(app: &App) -> Vec<String> {
+    let path = app.data_dir.join("follows.tsv");
+    let mut out: Vec<String> = Vec::new();
+    if let Ok(file) = std::fs::File::open(&path) {
+        for line in BufReader::new(file).lines().map_while(Result::ok) {
+            let n = line.trim().to_string();
+            if !n.is_empty() && !out.iter().any(|x: &String| x.to_lowercase() == n.to_lowercase()) {
+                out.push(n);
+            }
+        }
+    }
+    out
+}
+
+fn save_follows(app: &App, list: &[String]) -> Result<(), String> {
+    let mut dedup: Vec<String> = Vec::new();
+    for n in list {
+        let n = n.trim();
+        if n.is_empty() || n.chars().count() > 120 { continue; }
+        if !dedup.iter().any(|x: &String| x.to_lowercase() == n.to_lowercase()) {
+            dedup.push(n.to_string());
+        }
+        if dedup.len() >= 200 { break; }
+    }
+    let path = app.data_dir.join("follows.tsv");
+    let body = if dedup.is_empty() { String::new() } else { dedup.join("\n") + "\n" };
+    std::fs::write(&path, body).map_err(|e| e.to_string())
+}
+
+/// Minimal JSON string-array reader for /api/follows/set (our own client sends it).
+fn parse_json_string_array(s: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let chars: Vec<char> = s.chars().collect();
+    let mut i = 0usize;
+    while i < chars.len() {
+        if chars[i] != '"' { i += 1; continue; }
+        i += 1;
+        let mut cur = String::new();
+        while i < chars.len() {
+            let c = chars[i];
+            if c == '\\' {
+                i += 1;
+                if i < chars.len() {
+                    match chars[i] {
+                        'n' => cur.push('\n'),
+                        't' => cur.push('\t'),
+                        other => cur.push(other),
+                    }
+                    i += 1;
+                }
+            } else if c == '"' {
+                i += 1;
+                break;
+            } else {
+                cur.push(c);
+                i += 1;
+            }
+        }
+        if !cur.trim().is_empty() { out.push(cur); }
+    }
+    out
 }
 
 const FAQ: &str = r#"Relax TM - FAQ (honest answers)

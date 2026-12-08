@@ -92,7 +92,7 @@ pub fn recommend(
     auto_routing: bool,
     registry_search: &dyn Fn(&str, usize) -> Vec<Track>, // find same track on other providers
 ) -> Vec<RankedTrack> {
-    recommend_with_knowledge_and_quiz(candidates, history, now_unix, limit, weights, no_ad_only, auto_routing, registry_search, &HashMap::new(), &[])
+    recommend_with_knowledge_and_quiz(candidates, history, now_unix, limit, weights, no_ad_only, auto_routing, registry_search, &HashMap::new(), &[], &[])
 }
 
 /// Like `recommend`, plus open-data genre knowledge (e.g. MusicBrainz tags per artist):
@@ -109,7 +109,7 @@ pub fn recommend_with_knowledge(
     registry_search: &dyn Fn(&str, usize) -> Vec<Track>,
     artist_genres: &HashMap<String, Vec<String>>,
 ) -> Vec<RankedTrack> {
-    recommend_with_knowledge_and_quiz(candidates, history, now_unix, limit, weights, no_ad_only, auto_routing, registry_search, artist_genres, &[])
+    recommend_with_knowledge_and_quiz(candidates, history, now_unix, limit, weights, no_ad_only, auto_routing, registry_search, artist_genres, &[], &[])
 }
 
 /// Full form: knowledge genres plus the user's taste-quiz genre picks (strong priors
@@ -126,6 +126,7 @@ pub fn recommend_with_knowledge_and_quiz(
     registry_search: &dyn Fn(&str, usize) -> Vec<Track>,
     artist_genres: &HashMap<String, Vec<String>>,
     quiz_genres: &[String],
+    followed_artists: &[String],
 ) -> Vec<RankedTrack> {
     let hour = ((now_unix.rem_euclid(86400)) / 3600) as i32;
     let mut profile = build_taste_profile(history, now_unix, weights.half_life_secs);
@@ -152,6 +153,14 @@ pub fn recommend_with_knowledge_and_quiz(
         let cluster = genre_cluster(&key);
         if !cluster.is_empty() {
             *profile.cluster.entry(cluster.to_string()).or_insert(0.0) += 1.1;
+        }
+    }
+    // Explicit follows are the strongest taste signal: a followed artist gets a
+    // large affinity boost even before any plays are recorded.
+    for name in followed_artists {
+        let key = norm(name);
+        if !key.is_empty() {
+            *profile.artist.entry(key).or_insert(0.0) += 2.2;
         }
     }
     clamp_map(&mut profile.artist);
@@ -847,6 +856,17 @@ mod tests {
         assert_ne!(res[0].track.artist, res[1].track.artist);
         assert_ne!(res[0].track.artist, res[2].track.artist);
         assert_ne!(res[0].track.artist, res[3].track.artist);
+    }
+
+    #[test]
+    fn followed_artist_boosted_without_history() {
+        let cat = vec![
+            track("other", "Other Song", "Stranger", "Pop", "ytmusic", true, PlaybackQuality::Lossy320),
+            track("fav", "Followed Song", "Followed", "Pop", "ytmusic", true, PlaybackQuality::Lossy320),
+        ];
+        let res = recommend_with_knowledge_and_quiz(&cat, &[], 1_000_000, 2, &Weights::default(), false, false, &|_, _| Vec::new(), &HashMap::new(), &[], &["Followed".to_string()]);
+        assert_eq!(res[0].track.id, "fav");
+        assert!(res[0].reasons.iter().any(|r| r.contains("Followed")));
     }
 
     #[test]
