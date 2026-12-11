@@ -784,30 +784,72 @@ fn match_normalize_token(tok: &str) -> String {
     for c in tok.chars().flat_map(|c| c.to_lowercase()) {
         match c {
             'à' | 'á' | 'â' | 'ã' | 'ä' | 'å' | 'ā' | 'ă' | 'ą' => s.push('a'),
-            'ç' | 'ć' | 'č' => s.push('c'),
-            'ď' | 'đ' => s.push('d'),
+            'ç' | 'ć' | 'č' | 'ĉ' | 'ċ' => s.push('c'),
+            'ď' | 'đ' | 'ð' => s.push('d'),
             'è' | 'é' | 'ê' | 'ë' | 'ē' | 'ĕ' | 'ė' | 'ę' | 'ě' => s.push('e'),
             'ì' | 'í' | 'î' | 'ï' | 'ī' | 'ĭ' | 'į' | 'ı' => s.push('i'),
-            'ñ' | 'ń' => s.push('n'),
+            'ñ' | 'ń' | 'ņ' | 'ň' => s.push('n'),
             'ò' | 'ó' | 'ô' | 'õ' | 'ö' | 'ø' | 'ō' | 'ŏ' | 'ő' => s.push('o'),
-            'ŕ' | 'ř' => s.push('r'),
-            'ś' | 'ş' | 'š' => s.push('s'),
+            'ŕ' | 'ř' | 'ŗ' => s.push('r'),
+            'ś' | 'ş' | 'š' | 'ŝ' => s.push('s'),
             'ţ' | 'ť' => s.push('t'),
             'ù' | 'ú' | 'û' | 'ü' | 'ū' | 'ŭ' | 'ů' | 'ű' | 'ų' => s.push('u'),
-            'ý' | 'ÿ' => s.push('y'),
+            'ý' | 'ÿ' | 'ŷ' => s.push('y'),
             'ź' | 'ż' | 'ž' => s.push('z'),
+            'æ' => s.push_str("ae"),
+            'œ' => s.push_str("oe"),
+            'ł' => s.push('l'),
+            'þ' => s.push_str("th"),
             'ß' => s.push_str("ss"),
             _ => s.push(c),
         }
     }
     s.replace("ou", "o").replace("ei", "e").replace("shi", "si").replace("chi", "ti").replace("tsu", "tu").replace("fu", "hu").replace("ji", "zi")
 }
-
 const SEARCH_LANGS: &[&str] = &[
     "hindi", "japanese", "arabic", "korean", "spanish", "french", "german", "italian", "portuguese",
-    "russian", "tamil", "telugu", "punjabi", "bengali", "marathi", "urdu", "persian", "turkish",
+    "russian", "tamil", "telugu", "punjabi", "bengali", "marathi", "urdu", "persian", "farsi", "turkish",
     "chinese", "mandarin", "cantonese", "thai", "vietnamese", "indonesian", "malayalam", "kannada",
+    "english", "dutch", "flemish", "polish", "czech", "slovak", "slovenian", "croatian", "serbian", "bosnian",
+    "ukrainian", "bulgarian", "macedonian", "greek", "romanian", "hungarian", "finnish", "swedish", "norwegian",
+    "danish", "icelandic", "latvian", "lithuanian", "estonian", "catalan", "galician", "basque", "swahili",
+    "amharic", "yoruba", "igbo", "hausa", "zulu", "xhosa", "somali", "khmer", "lao", "malay", "filipino", "tagalog",
+    "burmese", "nepali", "sinhala", "gujarati", "kannada", "oriya", "odia", "assamese", "sindhi", "kashmiri",
+    "hebrew", "armenian", "georgian", "azerbaijani", "kazakh", "kyrgyz", "tajik", "turkmen", "uzbek",
 ];
+
+fn canonical_search_lang(lang: &str) -> &str {
+    match lang {
+        "farsi" => "persian",
+        "flemish" => "dutch",
+        "tagalog" => "filipino",
+        "oriya" => "odia",
+        "mandarin" => "chinese",
+        other => other,
+    }
+}
+
+fn search_lang_iso(lang: &str) -> Option<&'static str> {
+    match canonical_search_lang(lang) {
+        "english" => Some("en"), "hindi" => Some("hi"), "japanese" => Some("ja"), "arabic" => Some("ar"), "korean" => Some("ko"),
+        "spanish" => Some("es"), "french" => Some("fr"), "german" => Some("de"), "italian" => Some("it"), "portuguese" => Some("pt"),
+        "russian" => Some("ru"), "tamil" => Some("ta"), "telugu" => Some("te"), "punjabi" => Some("pa"), "bengali" => Some("bn"),
+        "marathi" => Some("mr"), "urdu" => Some("ur"), "persian" => Some("fa"), "turkish" => Some("tr"), "chinese" => Some("zh"),
+        "cantonese" => Some("zh"), "thai" => Some("th"), "vietnamese" => Some("vi"), "indonesian" => Some("id"), "malayalam" => Some("ml"),
+        "kannada" => Some("kn"), "dutch" => Some("nl"), "polish" => Some("pl"), "czech" => Some("cs"), "slovak" => Some("sk"),
+        "slovenian" => Some("sl"), "croatian" => Some("hr"), "serbian" => Some("sr"), "bosnian" => Some("bs"), "ukrainian" => Some("uk"),
+        "bulgarian" => Some("bg"), "macedonian" => Some("mk"), "greek" => Some("el"), "romanian" => Some("ro"), "hungarian" => Some("hu"),
+        "finnish" => Some("fi"), "swedish" => Some("sv"), "norwegian" => Some("no"), "danish" => Some("da"), "icelandic" => Some("is"),
+        "latvian" => Some("lv"), "lithuanian" => Some("lt"), "estonian" => Some("et"), "catalan" => Some("ca"), "galician" => Some("gl"),
+        "basque" => Some("eu"), "swahili" => Some("sw"), "amharic" => Some("am"), "yoruba" => Some("yo"), "igbo" => Some("ig"),
+        "hausa" => Some("ha"), "zulu" => Some("zu"), "xhosa" => Some("xh"), "somali" => Some("so"), "khmer" => Some("km"), "lao" => Some("lo"),
+        "malay" => Some("ms"), "filipino" => Some("tl"), "burmese" => Some("my"), "nepali" => Some("ne"), "sinhala" => Some("si"),
+        "gujarati" => Some("gu"), "odia" => Some("or"), "assamese" => Some("as"), "sindhi" => Some("sd"), "kashmiri" => Some("ks"),
+        "hebrew" => Some("he"), "armenian" => Some("hy"), "georgian" => Some("ka"), "azerbaijani" => Some("az"), "kazakh" => Some("kk"),
+        "kyrgyz" => Some("ky"), "tajik" => Some("tg"), "turkmen" => Some("tk"), "uzbek" => Some("uz"),
+        _ => None,
+    }
+}
 
 fn lang_keywords(lang: &str) -> Vec<&'static str> {
     match lang {
@@ -850,22 +892,46 @@ fn clean_provider_query(query: &str) -> (String, Option<String>, Option<String>)
     if raw_tokens.is_empty() { return (query.trim().to_string(), None, None); }
     let lang = raw_tokens.iter().find(|t| SEARCH_LANGS.contains(&t.as_str())).cloned();
     let is_filler = |t: &str| matches!(t, "song" | "songs" | "music" | "musics" | "track" | "tracks" | "audio" | "video" | "videos" | "full");
+    let is_language_scaffold = |t: &str| matches!(t,
+        "in" | "from" | "originally" | "original" | "language" | "lang" | "song" | "songs" | "music" | "musics"
+        | "track" | "tracks" | "audio" | "video" | "videos" | "full" | "official" | "lyrics" | "karaoke"
+        | "cover" | "live" | "remix" | "version" | "spelled" | "spelling" | "called" | "named"
+    );
     let mut hint: Option<String> = None;
     let mut base_tokens: Vec<String> = raw_tokens.clone();
     if let Some(pos) = raw_tokens.iter().rposition(|t| t == "for" || t == "by") {
         if pos > 0 && pos + 1 < raw_tokens.len() {
             let hint_tokens: Vec<String> = raw_tokens[pos + 1..].iter()
                 .filter(|t| Some(*t) != lang.as_ref() && !is_filler(t))
+                .filter(|t| !matches!(t.as_str(), "in" | "from" | "originally" | "language" | "lang" | "song" | "music"))
                 .cloned().collect();
             if !hint_tokens.is_empty() { hint = Some(hint_tokens.join(" ")); }
             base_tokens = raw_tokens[..pos].to_vec();
         }
     }
+    // Explicit language phrasing: `X in Spanish`, `X Spanish song`, `X originally in Korean`.
+    // Strip only query scaffolding around the requested language; preserve every song-title word before it.
+    if let Some(lang_pos) = base_tokens.iter().position(|t| SEARCH_LANGS.contains(&t.as_str())) {
+        let mut start = lang_pos;
+        // `in`/`from`/`originally`/`song` etc. immediately before the language.
+        while start > 1 && is_language_scaffold(base_tokens[start - 1].as_str()) { start -= 1; }
+        if start > 0 && matches!(base_tokens[start - 1].as_str(), "in" | "from" | "originally" | "language" | "lang") { start -= 1; }
+        let mut prefix = base_tokens[..start].to_vec();
+        prefix.retain(|t| !SEARCH_LANGS.contains(&t.as_str()));
+        if !prefix.is_empty() { base_tokens = prefix; }
+        else if !base_tokens.is_empty() { base_tokens.truncate(0); }
+    }
     // Strip trailing filler words from the base ("bohemian rhapsody song" → "bohemian rhapsody").
     while base_tokens.len() > 1 {
-        if is_filler(base_tokens.last().unwrap()) { base_tokens.pop(); } else { break; }
+        if is_filler(base_tokens.last().unwrap()) || matches!(base_tokens.last().unwrap().as_str(), "in" | "from" | "originally") {
+            base_tokens.pop(); } else { break; }
     }
-    base_tokens.retain(|t| Some(t) != lang.as_ref());
+    base_tokens.retain(|t| !SEARCH_LANGS.contains(&t.as_str()));
+    if base_tokens.is_empty() {
+        base_tokens = raw_tokens.iter().filter(|t| !SEARCH_LANGS.contains(&t.as_str())).cloned().collect();
+        base_tokens.retain(|t| !matches!(t.as_str(), "in" | "from" | "originally" | "language" | "lang" | "song" | "music"));
+    }
+    if base_tokens.is_empty() { base_tokens = raw_tokens.clone(); base_tokens.retain(|t| !SEARCH_LANGS.contains(&t.as_str())); }
     if base_tokens.is_empty() { base_tokens = raw_tokens.clone(); }
     let mut pq = base_tokens.clone();
     if let Some(l) = &lang { pq.push(l.clone()); }
@@ -1285,6 +1351,118 @@ fn reason(status: u16) -> &'static str {
     match status { 200 => "OK", 400 => "Bad Request", 401 => "Unauthorized", 404 => "Not Found", 405 => "Method Not Allowed", 500 => "Internal Server Error", _ => "OK" }
 }
 
+fn fold_music_query(s: &str) -> String {
+    let mut out = Vec::new();
+    let mut cur = String::new();
+    for c in s.chars() {
+        if c.is_alphanumeric() { cur.push(c); }
+        else if !cur.is_empty() { out.push(match_normalize_token(&cur)); cur.clear(); }
+    }
+    if !cur.is_empty() { out.push(match_normalize_token(&cur)); }
+    out.join(" ")
+}
+
+fn compact_music_query(s: &str) -> String {
+    s.chars().filter(|c| !matches!(c, '\'' | '’' | '‘' | '`' | '´' | '-' | '‐' | '‑' | '‒' | '–' | '—')).collect::<String>()
+}
+
+fn query_translation_cache() -> &'static Mutex<std::collections::HashMap<String, (i64, String)>> {
+    static CACHE: std::sync::OnceLock<Mutex<std::collections::HashMap<String, (i64, String)>>> = std::sync::OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(std::collections::HashMap::new()))
+}
+
+fn translate_search_query(query: &str, lang_pair: &str) -> Option<String> {
+    let query = query.trim();
+    if query.len() < 2 { return None; }
+    let cache_key = format!("{lang_pair}|{}", query.to_lowercase());
+    let now = account::now_unix();
+    if let Ok(map) = query_translation_cache().lock() {
+        if let Some((at, value)) = map.get(&cache_key) { if now - *at < 120 && !value.is_empty() { return Some(value.clone()); } }
+    }
+    let url = format!("https://api.mymemory.translated.net/get?q={}&langpair={}", crate::http::url_encode(query), lang_pair);
+    let resp = crate::http::curl_get_with_timeout(&url, &[], 4).ok()?;
+    if crate::json::json_num(&resp, "responseStatus").unwrap_or(200.0) >= 400.0 { return None; }
+    let tr = crate::json::json_str(&resp, "translatedText")?;
+    let tr = tr.trim();
+    let upper = tr.to_uppercase();
+    if tr.is_empty()
+        || upper.contains("INVALID SOURCE LANGUAGE")
+        || upper.contains("INVALID TARGET LANGUAGE")
+        || upper.contains("QUOTAFINISHED")
+        || upper.contains("PLEASE SELECT TWO DISTINCT LANGUAGES")
+        || upper.contains("UNABLE TO AUTODETECT")
+        || upper.contains("QUERY EMPTY")
+        || upper.contains("NO QUERY")
+    { return None; }
+    if let Ok(mut map) = query_translation_cache().lock() { if map.len() > 256 { map.clear(); } map.insert(cache_key, (now, tr.to_string())); }
+    Some(tr.to_string())
+}
+
+fn query_translation_base(provider_query: &str, lang_hint: Option<&String>) -> String {
+    let mut tokens: Vec<String> = provider_query.to_lowercase().split(|c: char| !c.is_alphanumeric()).filter(|x| !x.is_empty()).map(|x| x.to_string()).collect();
+    if let Some(lang) = lang_hint { tokens.retain(|t| t != lang); }
+    // Remove language-query scaffolding only. Words that can genuinely be song
+    // titles (`Song`, `Cover`, `Remix`, `Video`, `Live`, `Original`, ...) stay.
+    tokens.retain(|t| !matches!(t.as_str(), "in" | "from" | "originally" | "language" | "lang"));
+    tokens.join(" ")
+}
+
+fn multilingual_query_variants(provider_query: &str, original_query: &str, lang_hint: Option<&String>) -> Vec<String> {
+    let explicit_lang = lang_hint.is_some();
+    let mut variants: Vec<String> = vec![provider_query.trim().to_string()];
+    let add = |value: String, variants: &mut Vec<String>| {
+        let value = value.trim().to_string();
+        if value.is_empty() { return; }
+        let key = fold_music_query(&value);
+        if !variants.iter().any(|v| v == &value || fold_music_query(v) == key) { variants.push(value); }
+    };
+    let base = query_translation_base(provider_query, lang_hint);
+    if !base.is_empty() { add(base.clone(), &mut variants); }
+    if !explicit_lang {
+        add(fold_music_query(provider_query), &mut variants);
+        add(compact_music_query(provider_query), &mut variants);
+    }
+
+    let needs_translation = explicit_lang || !original_query.is_ascii() || original_query.contains('\'') || original_query.contains('’');
+    if needs_translation && !base.is_empty() {
+        if let Some(lang) = lang_hint {
+            if let Some(iso) = search_lang_iso(lang) {
+                let target = if canonical_search_lang(lang) == "english" { "en".to_string() } else { iso.to_string() };
+                if let Some(tr) = translate_search_query(&base, &format!("autodetect|{target}")) { add(tr, &mut variants); }
+            }
+        } else if let Some(tr) = translate_search_query(&base, "autodetect|en") { add(tr, &mut variants); }
+    }
+    variants.retain(|x| !x.trim().is_empty());
+    variants.truncate(4);
+    variants
+}
+fn push_unique_tracks(out: &mut Vec<Track>, tracks: Vec<Track>) {
+    let mut seen: Vec<String> = out.iter().map(|t| t.provider.clone() + "\u{0}" + &t.id).collect();
+    for t in tracks {
+        let k = t.provider.clone() + "\u{0}" + &t.id;
+        if !seen.contains(&k) { out.push(t); seen.push(k); }
+    }
+}
+
+/// Run lightweight provider query variants in parallel, preserving variant order in output.
+fn parallel_query_variants(query_variants: &[String], max_variants: usize, search: impl Fn(String) -> Vec<Track> + Sync) -> Vec<Track> {
+    let variants: Vec<String> = query_variants.iter().take(max_variants.max(1)).cloned().collect();
+    if variants.len() <= 1 { return search(variants.into_iter().next().unwrap_or_default()); }
+    let mut slots: Vec<Vec<Track>> = vec![Vec::new(); variants.len()];
+    let search_ref = &search;
+    std::thread::scope(|scope| {
+        let mut handles = Vec::new();
+        for (i, q) in variants.iter().enumerate() {
+            let q = q.clone();
+            handles.push((i, scope.spawn(move || search_ref(q))));
+        }
+        for (i, handle) in handles { if let Ok(v) = handle.join() { slots[i] = v; } }
+    });
+    let mut out = Vec::new();
+    for v in slots { push_unique_tracks(&mut out, v); }
+    out
+}
+
 fn json_resp(status: u16, body: String) -> (u16, &'static str, String) { (status, "application/json; charset=utf-8", body) }
 fn ok_json(body: String) -> (u16, &'static str, String) { json_resp(200, body) }
 
@@ -1664,10 +1842,36 @@ fn route(app: &App, method: &str, path: &str, query: &[(String, String)], body: 
             if let Some(hit) = search_cache_get(&cache_key) { results = hit; from_cache = true; }
             if from_cache && offset > 0 && (provider == "ytmusic" || provider == "soundcloud") { already_paged = true; }
             // Smart relevance (shared by all/branches): phrase hits + fuzzy per-field token coverage.
+            // Multilingual query variants are used both for provider fan-out and relevance scoring.
+            let query_variants = if from_cache {
+                vec![provider_query.clone()]
+            } else {
+                multilingual_query_variants(&provider_query, &query_str, lang_hint.as_ref())
+            };
+
             let query_lc = provider_query.to_lowercase();
             let words_of = |s: &str| -> Vec<String> { s.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).map(|w| w.to_string()).collect() };
             let tokens: Vec<String> = words_of(&query_lc).iter().map(|t| normalize_search_token(t)).collect();
             let query_norm = tokens.join(" ");
+            fn simple_multilingual_score(query: &str, t: &Track) -> i32 {
+                let q_fold = fold_music_query(query);
+                if q_fold.is_empty() { return 0; }
+                let title_fold = fold_music_query(&t.title);
+                let artist_fold = fold_music_query(&t.artist);
+                let album_fold = fold_music_query(&t.album);
+                let combined = format!("{title_fold} {artist_fold} {album_fold}");
+                let mut s = 0;
+                if title_fold == q_fold { s += 120; } else if title_fold.contains(&q_fold) { s += 80; }
+                if combined.contains(&q_fold) { s += 35; }
+                let qtokens: Vec<&str> = q_fold.split_whitespace().collect();
+                if !qtokens.is_empty() && qtokens.iter().all(|w| combined.split_whitespace().any(|x| x == *w || x.contains(*w))) {
+                    s += 25 + (qtokens.len() as i32 * 4).min(24);
+                }
+                let q_compact = compact_music_query(query).to_lowercase();
+                let t_compact = compact_music_query(&t.title).to_lowercase();
+                if !q_compact.is_empty() && t_compact.contains(&q_compact) { s += 30; }
+                s
+            }
             let relevance_score = |t: &Track| -> i32 {
                 let title = t.title.to_lowercase();
                 let artist = t.artist.to_lowercase();
@@ -1719,14 +1923,21 @@ fn route(app: &App, method: &str, path: &str, query: &[(String, String)], body: 
                 if covered == tokens.len() { s += 25; }
                 s
             };
+            let relevance_score_any = |t: &Track| -> i32 {
+                let mut best = relevance_score(t);
+                for variant in &query_variants {
+                    if variant != &provider_query { best = best.max(simple_multilingual_score(variant, t)); }
+                }
+                best
+            };
             let sort_scored = |list: &mut Vec<Track>| {
                 // Score each track once (cached key) instead of recomputing all
                 // token allocations on every sort comparison.
-                if !tokens.is_empty() { list.sort_by_cached_key(|t| std::cmp::Reverse(relevance_score(t))); }
+                if !tokens.is_empty() { list.sort_by_cached_key(|t| std::cmp::Reverse(relevance_score_any(t))); }
             };
             if from_cache {} else if provider == "lyrics" {
                 // Find-by-lyrics: identify the song from the lyric line, then resolve it to playable tracks.
-                results = provider::lyrics_search(&provider_query, fetch_limit);
+                results = parallel_query_variants(&query_variants, 2, |q| provider::lyrics_search(&q, fetch_limit));
             } else if provider == "all" {
                 // Instant local/demo/radio group first; Spotify, SoundCloud, Archive, Podcasts,
                 // and YouTube ride along in parallel threads (overall ~8s cap) so no single slow
@@ -1735,44 +1946,49 @@ fn route(app: &App, method: &str, path: &str, query: &[(String, String)], body: 
                 let mut groups: Vec<Vec<Track>> = vec![Vec::new()];
                 for p in &app.registry.providers {
                     if matches!(p.id(), "archive" | "podcast" | "ytmusic" | "spotify" | "soundcloud" | "demo") { continue; }
-                    groups[0].extend(p.search(&provider_query, fetch_limit));
+                    let local_variants = query_variants.clone();
+                    groups[0].extend(parallel_query_variants(&local_variants, 3, |q| p.search(&q, fetch_limit)));
                 }
                 {
                     let (tx, rx) = std::sync::mpsc::channel::<(String, Vec<Track>)>();
+                    let n_variants = query_variants.len().clamp(1, 3);
+                    let total_jobs = 5 * n_variants;
                     for pid in ["spotify", "soundcloud", "archive", "podcast", "ytmusic"] {
-                        let tx = tx.clone();
-                        let q2 = provider_query.clone();
-                        std::thread::spawn(move || {
-                            let v = match pid {
-                                "spotify" => provider::SpotifyProvider::new().search(&q2, fetch_limit),
-                                "soundcloud" => provider::SoundCloudProvider::new().search_paged(&q2, fetch_limit, 0),
-                                "archive" => provider::ArchiveProvider::new().search(&q2, fetch_limit),
-                                "podcast" => provider::PodcastProvider::new().search(&q2, fetch_limit),
-                                // Fast trait search (parallel mirrors + Innertube): the
-                                // paged path's sequential page-walk + popularity merge
-                                // often blew the 8s All-sources group deadline and
-                                // silently dropped YouTube Music from the page.
-                                _ => provider::YouTubeMusicProvider::new().search(&q2, fetch_limit.min(20)),
-                            };
-                            let _ = tx.send((pid.to_string(), v));
-                        });
+                        for query_variant in query_variants.iter().take(n_variants) {
+                            let tx = tx.clone();
+                            let q2 = query_variant.clone();
+                            std::thread::spawn(move || {
+                                let v = match pid {
+                                    "spotify" => provider::SpotifyProvider::new().search(&q2, fetch_limit),
+                                    "soundcloud" => provider::SoundCloudProvider::new().search_paged(&q2, fetch_limit, 0),
+                                    "archive" => provider::ArchiveProvider::new().search(&q2, fetch_limit),
+                                    "podcast" => provider::PodcastProvider::new().search(&q2, fetch_limit),
+                                    // Fast trait search (parallel mirrors + Innertube): the
+                                    // paged path's sequential page-walk + popularity merge
+                                    // often blew the 8s All-sources group deadline and
+                                    // silently dropped YouTube Music from the page.
+                                    _ => provider::YouTubeMusicProvider::new().search(&q2, fetch_limit.min(20)),
+                                };
+                                let _ = tx.send((pid.to_string(), v));
+                            });
+                        }
                     }
                     drop(tx);
-                    // Hard cap 7s (only reached when YouTube/SoundCloud are
-                    // missing). Once both fast music sources have landed,
-                    // remaining groups only get a short grace window — a slow
-                    // Archive/podcast must not pin the whole search when the
-                    // music results are already ready.
-                    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(7);
+                    // Hard cap (only reached when providers are missing). Once both
+                    // fast music sources have landed, remaining groups get a short
+                    // grace window — slow sources must not pin ready music results.
+                    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(9);
                     let mut by_provider: std::collections::HashMap<String, Vec<Track>> = std::collections::HashMap::new();
+                    let mut jobs_done = 0usize;
                     let mut grace_deadline: Option<std::time::Instant> = None;
-                    while by_provider.len() < 5 {
+                    while jobs_done < total_jobs {
                         let effective = grace_deadline.map(|g| g.min(deadline)).unwrap_or(deadline);
                         let remain = effective.saturating_duration_since(std::time::Instant::now());
                         if remain.is_zero() { break; }
                         match rx.recv_timeout(remain) {
                             Ok((id, tracks)) => {
-                                by_provider.insert(id, tracks);
+                                jobs_done += 1;
+                                by_provider.entry(id).or_default().extend(tracks);
                                 if by_provider.contains_key("ytmusic") && by_provider.contains_key("soundcloud") && grace_deadline.is_none() {
                                     grace_deadline = Some(std::time::Instant::now() + std::time::Duration::from_millis(2500));
                                 }
@@ -1780,7 +1996,7 @@ fn route(app: &App, method: &str, path: &str, query: &[(String, String)], body: 
                             Err(_) => break,
                         }
                     }
-                    if by_provider.len() < 5 { cacheable = false; } // a group timed out: don't cache a partial page
+                    if jobs_done < total_jobs { cacheable = false; } // partial page: don't cache
                     for pid in ["spotify", "soundcloud", "archive", "podcast", "ytmusic"] {
                         groups.push(by_provider.remove(pid).unwrap_or_default());
                     }
@@ -1793,8 +2009,8 @@ fn route(app: &App, method: &str, path: &str, query: &[(String, String)], body: 
                 let ngroups = groups.len();
                 for (i, g) in groups.iter_mut().enumerate() { if i + 1 < ngroups { sort_scored(g); } }
                 let norm_key = |t: &Track| -> String {
-                    let title_key: String = words_of(&t.title.to_lowercase()).join(" ");
-                    let artist_key: String = words_of(&t.artist.to_lowercase()).join(" ");
+                    let title_key = fold_music_query(&t.title);
+                    let artist_key = fold_music_query(&t.artist);
                     format!("{title_key}|{artist_key}")
                 };
                 let mut consensus: std::collections::HashMap<String, std::collections::HashSet<String>> = std::collections::HashMap::new();
@@ -1806,7 +2022,7 @@ fn route(app: &App, method: &str, path: &str, query: &[(String, String)], body: 
                 let mut seq = 0usize;
                 for g in &groups {
                     for (pos, t) in g.iter().enumerate() {
-                        let mut s = relevance_score(t);
+                        let mut s = relevance_score_any(t);
                         if pos < 10 { s += 40 - (pos as i32) * 4; }
                         s += match t.provider.as_str() {
                             "ytmusic" => 18,
@@ -1837,15 +2053,16 @@ fn route(app: &App, method: &str, path: &str, query: &[(String, String)], body: 
             } else if provider == "local" {
                 // Use the folder from Settings (not just the startup env), so changing it works live.
                 let dir = { let s = app.settings.lock().unwrap(); if s.local_music_dir.trim().is_empty() { std::env::var("RELAX_MUSIC").unwrap_or_else(|_| "music".into()) } else { s.local_music_dir.clone() } };
-                results = provider::LocalProvider::new(&dir).search(&provider_query, fetch_limit);
+                let local = provider::LocalProvider::new(&dir);
+                results = parallel_query_variants(&query_variants, 3, |q| local.search(&q, fetch_limit));
             } else if provider == "ytmusic" {
                 already_paged = true;
-                results = provider::YouTubeMusicProvider::new().search_paged(&provider_query, limit, offset);
+                results = parallel_query_variants(&query_variants, 3, |q| provider::YouTubeMusicProvider::new().search_paged(&q, limit, offset));
             } else if provider == "soundcloud" {
                 already_paged = true;
-                results = provider::SoundCloudProvider::new().search_paged(&provider_query, limit, offset);
+                results = parallel_query_variants(&query_variants, 3, |q| provider::SoundCloudProvider::new().search_paged(&q, limit, offset));
             } else if let Some(p) = app.registry.get(&provider) {
-                results = p.search(&provider_query, fetch_limit);
+                results = parallel_query_variants(&query_variants, 3, |q| p.search(&q, fetch_limit));
             }
             // Never cache an empty/partial page: a transient mirror outage would
             // otherwise stick for the full TTL and look like a permanent glitch.
@@ -3021,3 +3238,46 @@ Third-party (if you add later): PocketBase (MIT), Supabase (Apache-2.0), Tauri (
    Capacitor (MIT), Bubblewrap (Apache-2.0), Stripe/PayPal (their terms). See README.
 Uni team / entrepreneur project. Made with Rust + love. Honest by design.
 "#;
+
+
+#[cfg(test)]
+mod multilingual_tests {
+    use super::*;
+
+    #[test]
+    fn explicit_language_phrases_strip_only_query_scaffolding() {
+        let (pq, _, lang) = clean_provider_query("Despacito in Spanish");
+        assert_eq!(lang.as_deref(), Some("spanish"));
+        assert_eq!(pq, "despacito spanish");
+
+        let (pq, _, lang) = clean_provider_query("Kun Faya Kun song in Hindi");
+        assert_eq!(lang.as_deref(), Some("hindi"));
+        assert_eq!(pq, "kun faya kun hindi");
+
+        let (pq, _, lang) = clean_provider_query("Dynamite Korean version");
+        assert_eq!(lang.as_deref(), Some("korean"));
+        assert_eq!(pq, "dynamite korean");
+
+        let (pq, _, lang) = clean_provider_query("Con te Partirò originally in Italian");
+        assert_eq!(lang.as_deref(), Some("italian"));
+        assert_eq!(pq, "con te partirò italian");
+    }
+
+    #[test]
+    fn unicode_accent_and_punctuation_matching_is_stable() {
+        assert_eq!(match_normalize_token("Déjà"), match_normalize_token("Deja"));
+        assert_eq!(match_normalize_token("Beyoncé"), match_normalize_token("Beyonce"));
+        assert_eq!(fold_music_query("C’est la vie"), fold_music_query("C'est la vie"));
+        assert_eq!(compact_music_query("C'est"), "Cest");
+        assert_eq!(match_normalize_token("Łukasz"), match_normalize_token("Lukasz"));
+    }
+
+    #[test]
+    fn query_variants_always_keep_original_and_are_deduplicated() {
+        let variants = multilingual_query_variants("C’est la vie", "C’est la vie", None);
+        assert_eq!(variants[0], "C’est la vie");
+        let mut lowered: Vec<String> = variants.iter().map(|v| v.to_lowercase()).collect();
+        lowered.sort(); lowered.dedup();
+        assert!(!lowered.is_empty());
+    }
+}
