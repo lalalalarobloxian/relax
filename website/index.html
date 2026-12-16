@@ -1,0 +1,492 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark light">
+<meta name="theme-color" content="#080a10">
+<title>Relax™ – Clean, Customizable, Multi-Provider Music Player</title>
+<meta name="description" content="Relax™ is a clean, customizable, multi-provider music player for Windows, Android and the web. Local-first, zero ads, explainable SmartRank recommendations. Free to use.">
+<meta name="author" content="Relax">
+<link rel="canonical" href="https://relax-tm.vercel.app/">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Relax™">
+<meta property="og:title" content="Relax™ – Clean, Customizable, Multi-Provider Music Player">
+<meta property="og:description" content="One calm place for your music: local files, radio, Internet Archive, podcasts, SoundCloud, Spotify search and more. Zero ads. Honest by design.">
+<meta property="og:url" content="https://relax-tm.vercel.app/">
+<meta property="og:image" content="https://relax-tm.vercel.app/assets/og-image.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Relax™ – music player. Teal and violet waveform on a dark background.">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Relax™ – Clean, Customizable, Multi-Provider Music Player">
+<meta name="twitter:description" content="One calm place for your music. Local-first, zero ads, explainable recommendations. Free on Windows, Android and the web.">
+<meta name="twitter:image" content="https://relax-tm.vercel.app/assets/og-image.png">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="assets/styles.css">
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@graph": [
+    {
+      "@type": "Organization",
+      "@id": "https://relax-tm.vercel.app/#organization",
+      "name": "Relax",
+      "url": "https://relax-tm.vercel.app/",
+      "logo": "https://relax-tm.vercel.app/assets/logo.svg",
+      "description": "Independent music software project behind the Relax™ music player."
+    },
+    {
+      "@type": "WebSite",
+      "@id": "https://relax-tm.vercel.app/#website",
+      "url": "https://relax-tm.vercel.app/",
+      "name": "Relax™",
+      "publisher": { "@id": "https://relax-tm.vercel.app/#organization" }
+    },
+    {
+      "@type": "SoftwareApplication",
+      "name": "Relax™",
+      "applicationCategory": "MultimediaApplication",
+      "applicationSubCategory": "Music player",
+      "operatingSystem": "Windows, Android, Web",
+      "softwareVersion": "0.1.4",
+      "description": "Clean, customizable, multi-provider music player with local-first playback, honest No-Ad mode and explainable SmartRank recommendations.",
+      "url": "https://relax-tm.vercel.app/",
+      "downloadUrl": "https://relax-tm.vercel.app/downloads/Relax-Setup.exe",
+      "license": "https://opensource.org/license/mit",
+      "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD", "availability": "https://schema.org/InStock" }
+    },
+    {
+      "@type": "FAQPage",
+      "mainEntity": [
+        {
+          "@type": "Question",
+          "name": "Is Relax free?",
+          "acceptedAnswer": { "@type": "Answer", "text": "Yes. Everything is free right now. The $0.10 lifetime Premium is an optional scaffold and no feature is gated. Donations are separate and go straight to the developer's Bitcoin wallet." }
+        },
+        {
+          "@type": "Question",
+          "name": "Does Relax remove ads from Spotify or other providers?",
+          "acceptedAnswer": { "@type": "Answer", "text": "No, and it does not claim to. Relax itself serves zero ads. No-Ad mode hides ad-supported sources from search and recommendations and blocks ad domains for traffic Relax controls. It cannot strip ads a provider embeds in its own stream." }
+        },
+        {
+          "@type": "Question",
+          "name": "Which platforms are supported?",
+          "acceptedAnswer": { "@type": "Answer", "text": "There is a Windows desktop app, an Android APK, and a web app. The web app runs anywhere with a modern browser; full playback features need the local Relax server. There is no native macOS or Linux build published yet." }
+        },
+        {
+          "@type": "Question",
+          "name": "Do I need API keys to use Relax?",
+          "acceptedAnswer": { "@type": "Answer", "text": "No. The demo library, local files, internet radio and the Internet Archive work without keys. Optional provider connections use your own official API keys, kept on your device." }
+        },
+        {
+          "@type": "Question",
+          "name": "How does SmartRank work?",
+          "acceptedAnswer": { "@type": "Answer", "text": "SmartRank is a local, explainable recommender. It learns from your plays, likes and skips with time decay, blends artist and genre affinity with session momentum and time of day, then re-ranks for variety. Every recommendation explains itself and every weight is tunable. It is never trained on other users." }
+        },
+        {
+          "@type": "Question",
+          "name": "Can I download music and listen offline?",
+          "acceptedAnswer": { "@type": "Answer", "text": "You can cache and download only content you are licensed to keep: owned or local files, ad-free sources, and content your provider Premium allows. Relax does not rip streams or bypass DRM." }
+        }
+      ]
+    }
+  ]
+}
+</script>
+</head>
+<body>
+<a class="skip-link" href="#main">Skip to content</a>
+
+<svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true" focusable="false">
+  <symbol id="i-download" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M4 21h16"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12.5 5 5L20 6.5"/></symbol>
+  <symbol id="i-x" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6 6 18"/></symbol>
+  <symbol id="i-shield" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 5 6v5c0 4.6 3 8.4 7 10 4-1.6 7-5.4 7-10V6l-7-3Z"/><path d="m9 12 2 2 4-4"/></symbol>
+  <symbol id="i-spark" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v4M12 17v4M3 12h4M17 12h4M5.6 5.6l2.8 2.8M15.6 15.6l2.8 2.8M18.4 5.6l-2.8 2.8M8.4 15.6l-2.8 2.8"/></symbol>
+  <symbol id="i-layers" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m12 3 9 5-9 5-9-5 9-5Z"/><path d="m3 13 9 5 9-5"/><path d="m3 17 9 5 9-5"/></symbol>
+  <symbol id="i-route" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="18" r="2.5"/><circle cx="18" cy="6" r="2.5"/><path d="M8.5 18H14a4 4 0 0 0 4-4V8.5"/><path d="M11 21H6"/></symbol>
+  <symbol id="i-offline" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 16.6A4.5 4.5 0 0 0 18 8h-1.3A7 7 0 0 0 5 10.3"/><path d="M12 20v-8"/><path d="m8.5 15.5 3.5 3.5 3.5-3.5"/><path d="M3 3l18 18" opacity=".5"/></symbol>
+  <symbol id="i-key" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="4.5"/><path d="m11.2 11.2 9.3 9.3M17 17l2-2M19.5 19.5l2-2"/></symbol>
+  <symbol id="i-palette" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a9 9 0 1 0 0 18c1.4 0 2-.9 2-1.8 0-1.6-1.4-1.7-1.4-3.2 0-1 .8-1.8 1.8-1.8H17a4 4 0 0 0 4-4c0-4-4-7.2-9-7.2Z"/><circle cx="7.5" cy="10" r="1"/><circle cx="12" cy="7" r="1"/><circle cx="16.5" cy="10" r="1"/><circle cx="9" cy="15" r="1"/></symbol>
+  <symbol id="i-gauge" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 18a9 9 0 1 1 16 0"/><path d="m12 14 4-5"/><circle cx="12" cy="15" r="1.5"/></symbol>
+  <symbol id="i-radio" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="2"/><path d="M7.5 7.5a6.4 6.4 0 0 0 0 9M16.5 7.5a6.4 6.4 0 0 1 0 9M4.5 4.5a10.6 10.6 0 0 0 0 15M19.5 4.5a10.6 10.6 0 0 1 0 15"/></symbol>
+  <symbol id="i-globe" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.6 2.5 4 5.6 4 9s-1.4 6.5-4 9c-2.6-2.5-4-5.6-4-9s1.4-6.5 4-9Z"/></symbol>
+  <symbol id="i-archive" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="5" rx="1.5"/><path d="M5 9v10a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V9"/><path d="M10 13h4"/></symbol>
+  <symbol id="i-podcast" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="10" r="2.5"/><path d="M7 6a7.5 7.5 0 0 0 0 10M17 6a7.5 7.5 0 0 1 0 10"/><path d="M10.5 14 9 21h6l-1.5-7"/></symbol>
+  <symbol id="i-music" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/></symbol>
+  <symbol id="i-windows" viewBox="0 0 24 24" fill="currentColor"><path d="M3 5.6 10.4 4.5v7.1H3V5.6Zm0 7.2h7.4v7.1L3 18.7v-5.9Zm8.6-8.5L21 3v8.6h-9.4V4.3Zm0 8.5H21V21l-9.4-1.3V12.8Z"/></symbol>
+  <symbol id="i-android" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 10a6 6 0 0 1 12 0v6a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2v-6Z"/><path d="M8 5 6.8 3M16 5l1.2-2"/><path d="M10 21v-3M14 21v-3"/><circle cx="9.5" cy="10.5" r=".6" fill="currentColor"/><circle cx="14.5" cy="10.5" r=".6" fill="currentColor"/></symbol>
+  <symbol id="i-browser" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18"/><circle cx="6.5" cy="6.5" r=".5" fill="currentColor"/><circle cx="9" cy="6.5" r=".5" fill="currentColor"/></symbol>
+  <symbol id="i-monitor" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></symbol>
+  <symbol id="i-bitcoin" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5h4.5a3 3 0 0 1 0 6H9m0 0h5a3 3 0 0 1 0 6H9M9 5v12M9 5H7M9 17H7M11 3v2M11 17v2M14 3v2M14 17v2"/></symbol>
+  <symbol id="i-copy" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></symbol>
+  <symbol id="i-arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"/></symbol>
+  <symbol id="i-lock" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="10" width="16" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></symbol>
+  <symbol id="i-info" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.5"/></symbol>
+  <symbol id="i-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M19.1 4.9l-1.4 1.4M6.3 17.7l-1.4 1.4"/></symbol>
+  <symbol id="i-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5Z"/></symbol>
+  <symbol id="i-menu" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"/></symbol>
+  <symbol id="i-play" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5.5v13a1 1 0 0 0 1.5.9l10-6.5a1 1 0 0 0 0-1.8l-10-6.5A1 1 0 0 0 8 5.5Z"/></symbol>
+  <symbol id="i-prev" viewBox="0 0 24 24" fill="currentColor"><path d="M6 5h2v14H6zM20 6v12a1 1 0 0 1-1.5.9l-9-6a1 1 0 0 1 0-1.8l9-6A1 1 0 0 1 20 6Z"/></symbol>
+  <symbol id="i-next" viewBox="0 0 24 24" fill="currentColor"><path d="M16 5h2v14h-2zM4 6v12a1 1 0 0 0 1.5.9l9-6a1 1 0 0 0 0-1.8l-9-6A1 1 0 0 0 4 6Z"/></symbol>
+  <symbol id="i-shuffle" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 3h5v5M4 20 21 3M21 16v5h-5M15 15l6 6M4 4l5 5"/></symbol>
+  <symbol id="i-repeat" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m17 2 4 4-4 4"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><path d="m7 22-4-4 4-4"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/></symbol>
+  <symbol id="i-heart" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.8 5.6a5 5 0 0 0-7.1 0L12 7.3l-1.7-1.7a5 5 0 1 0-7.1 7.1L12 21l8.8-8.3a5 5 0 0 0 0-7.1Z"/></symbol>
+</svg>
+
+<header class="site-header" id="siteHeader">
+  <div class="container nav">
+    <a class="brand" href="/" aria-label="Relax home">
+      <img src="assets/logo.svg" alt="" width="32" height="32">
+      <span>Relax<sup>™</sup></span>
+    </a>
+    <nav class="nav-links" id="navLinks" aria-label="Main navigation">
+      <a href="#features">Features</a>
+      <a href="#providers">Sources</a>
+      <a href="#download">Download</a>
+      <a href="#faq">FAQ</a>
+      <a href="#donate">Donate</a>
+      <a href="app/">Web app</a>
+    </nav>
+    <div class="nav-actions">
+      <button class="theme-toggle" id="themeBtn" type="button" aria-label="Switch to light theme">
+        <svg width="17" height="17" aria-hidden="true"><use href="#i-sun"/></svg>
+      </button>
+      <div id="accountSlot"></div>
+      <button class="menu-btn" id="menuBtn" type="button" aria-label="Open menu" aria-expanded="false" aria-controls="navLinks">
+        <svg width="18" height="18" aria-hidden="true"><use href="#i-menu"/></svg>
+      </button>
+    </div>
+  </div>
+</header>
+
+<main id="main">
+  <section class="hero" aria-labelledby="hero-title">
+    <div class="container hero-grid">
+      <div class="hero-copy">
+        <span class="eyebrow"><span class="dot"></span>Relax™ · music player</span>
+        <h1 id="hero-title">Your music, all in <span class="grad-text">one calm place.</span></h1>
+        <p class="lead">A clean, customizable, multi-provider music player. Local-first, zero ads, and honest about what it can and can’t do.</p>
+        <div class="os-pill"><span class="os-dot"></span>Detected: <strong id="detectedOs">your device</strong></div>
+        <div class="hero-cta">
+          <a class="btn btn-primary" id="heroDownload" href="app/">
+            <svg aria-hidden="true"><use href="#i-download"/></svg>
+            <span id="heroDownloadLabel">Download</span>
+          </a>
+          <a class="btn btn-ghost" href="#features">Explore features</a>
+        </div>
+        <div class="hero-note">
+          <span><svg aria-hidden="true"><use href="#i-check"/></svg>Free to use</span>
+          <span><svg aria-hidden="true"><use href="#i-check"/></svg>No account needed</span>
+          <span><svg aria-hidden="true"><use href="#i-check"/></svg>Windows &amp; Android builds</span>
+        </div>
+      </div>
+
+      <div class="player-wrap" aria-hidden="true">
+        <div class="player-card">
+          <div class="player-top">
+            <span class="chip">Now playing</span>
+            <svg width="18" height="18" style="color:var(--muted)"><use href="#i-radio"/></svg>
+          </div>
+          <div class="art">
+            <span class="play"><svg><use href="#i-play"/></svg></span>
+          </div>
+          <div class="track-info">
+            <strong>Sunrise Signal</strong>
+            <span>Demo Library</span>
+          </div>
+          <div class="progress"><i></i></div>
+          <div class="times"><span>1:42</span><span>4:07</span></div>
+          <div class="controls">
+            <svg><use href="#i-shuffle"/></svg>
+            <svg><use href="#i-prev"/></svg>
+            <span class="main"><svg><use href="#i-play"/></svg></span>
+            <svg><use href="#i-next"/></svg>
+            <svg><use href="#i-repeat"/></svg>
+          </div>
+        </div>
+        <div class="why">
+          <span class="spark"><svg><use href="#i-spark"/></svg></span>
+          <b>Why this track?</b>
+          Matches your taste, not someone else’s data.
+          <div class="reason"><span>you like ambient</span><span>fits your evening</span><span>ad-free source</span></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="trust" aria-label="Highlights">
+    <div class="container trust-inner">
+      <span class="trust-item"><svg aria-hidden="true"><use href="#i-shield"/></svg>Zero ads in Relax</span>
+      <span class="trust-item"><svg aria-hidden="true"><use href="#i-offline"/></svg>Local-first by default</span>
+      <span class="trust-item"><svg aria-hidden="true"><use href="#i-spark"/></svg>Explainable SmartRank</span>
+      <span class="trust-item"><svg aria-hidden="true"><use href="#i-key"/></svg>Your keys stay yours</span>
+      <span class="trust-item"><svg aria-hidden="true"><use href="#i-layers"/></svg>Open-source storage</span>
+    </div>
+  </section>
+
+  <section class="section" id="features" aria-labelledby="features-title">
+    <div class="container">
+      <div class="section-head reveal">
+        <span class="eyebrow"><span class="dot"></span>Features</span>
+        <h2 id="features-title">A player that respects your ears and your data.</h2>
+        <p class="lead">Serious playback and personalization, without the ad tech, the dark patterns or the black-box algorithm.</p>
+      </div>
+      <div class="features-grid">
+        <article class="feature wide reveal">
+          <div class="ico"><svg aria-hidden="true"><use href="#i-spark"/></svg></div>
+          <h3>SmartRank, explained</h3>
+          <p>A recommender that learns from your plays, likes and skips with time decay, blends artist and genre affinity, and re-ranks for variety. Every suggestion says why. Every weight is yours to tune. Never trained on other people.</p>
+          <span class="tag">Local · transparent · tunable</span>
+        </article>
+        <article class="feature reveal">
+          <div class="ico"><svg aria-hidden="true"><use href="#i-shield"/></svg></div>
+          <h3>No-Ad mode</h3>
+          <p>Hides ad-supported sources from search and recommendations, and blocks ad domains for traffic Relax controls.</p>
+        </article>
+        <article class="feature reveal">
+          <div class="ico"><svg aria-hidden="true"><use href="#i-layers"/></svg></div>
+          <h3>One player, many sources</h3>
+          <p>Local files, radio, Internet Archive, podcasts, SoundCloud, Spotify search, YouTube Music and more.</p>
+        </article>
+        <article class="feature reveal">
+          <div class="ico"><svg aria-hidden="true"><use href="#i-route"/></svg></div>
+          <h3>Cross-provider routing</h3>
+          <p>Matches the same song by ISRC and fuzzy title/artist, then falls back to the best available source.</p>
+        </article>
+        <article class="feature reveal">
+          <div class="ico"><svg aria-hidden="true"><use href="#i-offline"/></svg></div>
+          <h3>Legal offline &amp; downloads</h3>
+          <p>Cache only what you’re licensed to keep: owned files, ad-free sources, provider-Premium content. No ripping.</p>
+        </article>
+        <article class="feature reveal">
+          <div class="ico"><svg aria-hidden="true"><use href="#i-key"/></svg></div>
+          <h3>Your keys, your device</h3>
+          <p>Official APIs with your own keys. Credentials stay on-device and are never synced to the cloud account.</p>
+        </article>
+        <article class="feature reveal">
+          <div class="ico"><svg aria-hidden="true"><use href="#i-palette"/></svg></div>
+          <h3>Make it yours</h3>
+          <p>16 themes plus Liquid Glass and 3D modes, accent colors, radius, density and motion. Full EQ, balance, speed and sleep timer.</p>
+        </article>
+        <article class="feature reveal">
+          <div class="ico"><svg aria-hidden="true"><use href="#i-gauge"/></svg></div>
+          <h3>Light on bandwidth</h3>
+          <p>Adaptive bitrate, request dedup and offline-first playback cut the traffic Relax controls. Honest about what it can’t fix.</p>
+        </article>
+      </div>
+    </div>
+  </section>
+
+  <section class="section" id="providers" aria-labelledby="providers-title">
+    <div class="container">
+      <div class="section-head reveal">
+        <span class="eyebrow"><span class="dot"></span>Sources</span>
+        <h2 id="providers-title">Bring your whole library together.</h2>
+        <p class="lead">Demo, local files, radio and the Internet Archive work with no keys at all. Everything else is optional and uses official APIs.</p>
+      </div>
+      <div class="provider-grid reveal">
+        <span class="provider"><span class="pdot"></span>Local files</span>
+        <span class="provider"><span class="pdot"></span>Demo library</span>
+        <span class="provider"><span class="pdot"></span>Internet radio</span>
+        <span class="provider"><span class="pdot"></span>Internet Archive</span>
+        <span class="provider"><span class="pdot"></span>Podcasts</span>
+        <span class="provider"><span class="pdot"></span>SoundCloud</span>
+        <span class="provider"><span class="pdot"></span>Spotify <span class="muted small">(search)</span></span>
+        <span class="provider"><span class="pdot"></span>YouTube Music</span>
+        <span class="provider honest"><span class="pdot"></span>Amazon Music <span class="muted small">(sign-in only)</span></span>
+        <span class="provider honest"><span class="pdot"></span>Your own provider</span>
+      </div>
+      <p class="provider-note">Each source advertises what it can really do: search, stream, ad-free, cacheable, max quality. Nothing is faked, and Relax is not affiliated with Spotify, SoundCloud, Amazon, Apple or YouTube.</p>
+    </div>
+  </section>
+
+  <section class="section honesty" aria-labelledby="honesty-title">
+    <div class="container">
+      <div class="honesty-card reveal">
+        <div>
+          <span class="eyebrow"><span class="dot"></span>Honest by design</span>
+          <h2 id="honesty-title">What Relax won’t claim.</h2>
+          <p class="lead">Most music apps promise magic. Relax tells you exactly where the line is, then does everything up to it.</p>
+          <a class="btn btn-ghost btn-sm" href="#faq">Read the FAQ <svg aria-hidden="true"><use href="#i-arrow"/></svg></a>
+        </div>
+        <ul class="honesty-list">
+          <li><span class="x"><svg aria-hidden="true"><use href="#i-x"/></svg></span><span><b>It won’t “remove Spotify ads”.</b> No-Ad mode filters sources and blocks domains; it can’t strip ads a provider embeds in its stream.</span></li>
+          <li><span class="x"><svg aria-hidden="true"><use href="#i-x"/></svg></span><span><b>It won’t invent audio quality.</b> It picks the best a source actually offers and never upscales lossy to “lossless”.</span></li>
+          <li><span class="x"><svg aria-hidden="true"><use href="#i-x"/></svg></span><span><b>It won’t rip or bypass paywalls.</b> Downloads are only for content you’re licensed to keep.</span></li>
+          <li><span class="x"><svg aria-hidden="true"><use href="#i-x"/></svg></span><span><b>It won’t fix your Wi-Fi.</b> It reduces the bandwidth it controls; your ISP is your ISP.</span></li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <section class="section download" id="download" aria-labelledby="download-title">
+    <div class="container">
+      <div class="section-head center reveal">
+        <span class="eyebrow"><span class="dot"></span>Download</span>
+        <h2 id="download-title">Get Relax on your device.</h2>
+        <p class="lead">We detect your OS and point you at the right build. You can always pick another below.</p>
+      </div>
+
+      <div class="os-banner reveal" id="osBanner">
+        <div class="os-info">
+          <span class="os-icon"><svg aria-hidden="true"><use href="#i-monitor"/></svg></span>
+          <div>
+            <strong id="osBannerTitle">Looks like you’re on your device</strong>
+            <span class="os-sub" id="osBannerSub">Pick a download below</span>
+          </div>
+        </div>
+        <a class="btn btn-primary" id="osBannerBtn" href="app/">
+          <svg aria-hidden="true"><use href="#i-download"/></svg>
+          <span>Open the web app</span>
+        </a>
+      </div>
+
+      <div class="dl-grid">
+        <article class="dl-card" id="dl-windows">
+          <div class="dl-head"><svg aria-hidden="true"><use href="#i-windows"/></svg><h3>Windows</h3></div>
+          <span class="dl-meta">v0.1.4 · 2.4 MB · x64 installer</span>
+          <p>Desktop app with the local music server built in. Run the installer, open Relax, and your browser shows the player.</p>
+          <a class="btn btn-ghost" data-dl href="downloads/Relax-Setup.exe" download>
+            <svg aria-hidden="true"><use href="#i-download"/></svg> Download .exe
+          </a>
+        </article>
+        <article class="dl-card" id="dl-android">
+          <div class="dl-head"><svg aria-hidden="true"><use href="#i-android"/></svg><h3>Android</h3></div>
+          <span class="dl-meta">v0.1.4 · 40 MB · APK</span>
+          <p>Phone and tablet build. Sideload the APK (allow install from your browser or file manager when asked).</p>
+          <a class="btn btn-ghost" data-dl href="downloads/Relax-release.apk" download>
+            <svg aria-hidden="true"><use href="#i-download"/></svg> Download .apk
+          </a>
+        </article>
+        <article class="dl-card" id="dl-web">
+          <div class="dl-head"><svg aria-hidden="true"><use href="#i-browser"/></svg><h3>Web</h3></div>
+          <span class="dl-meta">No install · any modern browser</span>
+          <p>Open the web preview instantly. Full playback, local files and search need the Relax server running on your machine.</p>
+          <a class="btn btn-ghost" href="app/">
+            <svg aria-hidden="true"><use href="#i-arrow"/></svg> Open web app
+          </a>
+        </article>
+      </div>
+
+      <div class="hash reveal" aria-label="SHA-256 checksums">
+        <b>Verify your download (SHA-256)</b>
+        <code>Relax-Setup.exe · 6D795BC899E1A331FA9679CB5691E2611EE1338467FDAACCEDBB655F2FAEC890</code>
+        <code>Relax-release.apk · 3A25333636533F8300728CF949D98014E155E168CB6224DCA56A295AB3B403B0</code>
+      </div>
+
+      <p class="dl-note reveal"><svg aria-hidden="true"><use href="#i-info"/></svg><span>These builds are not signed by a publicly trusted certificate, so Windows SmartScreen may warn you (“unknown publisher”), and the APK is sideloaded outside the Play Store. The Android APK is signed for installation. No macOS or Linux native build is published yet: use the web app or build from the source (Rust).</span></p>
+    </div>
+  </section>
+
+  <section class="section" id="faq" aria-labelledby="faq-title">
+    <div class="container">
+      <div class="section-head center reveal">
+        <span class="eyebrow"><span class="dot"></span>FAQ</span>
+        <h2 id="faq-title">Straight answers.</h2>
+      </div>
+      <div class="faq-list reveal">
+        <details class="faq" open>
+          <summary>Is Relax free?</summary>
+          <div class="faq-body"><p>Yes. Everything is free right now. The $0.10 lifetime Premium is an optional scaffold and no feature is gated. Donations are separate and go straight to the developer’s Bitcoin wallet.</p></div>
+        </details>
+        <details class="faq">
+          <summary>Does Relax remove ads from Spotify or other providers?</summary>
+          <div class="faq-body"><p>No, and it doesn’t claim to. Relax itself serves zero ads. No-Ad mode hides ad-supported sources from search and recommendations and blocks ad domains for traffic Relax controls. It cannot strip ads a provider embeds in its own stream.</p></div>
+        </details>
+        <details class="faq">
+          <summary>Which platforms are supported?</summary>
+          <div class="faq-body"><p>Windows desktop, Android (APK) and the web app. The web app runs anywhere with a modern browser, but full playback needs the local Relax server. No native macOS or Linux build is published yet.</p></div>
+        </details>
+        <details class="faq">
+          <summary>Do I need API keys to use Relax?</summary>
+          <div class="faq-body"><p>No. The demo library, local files, internet radio and the Internet Archive work without keys. Optional provider connections use your own official API keys, kept on your device.</p></div>
+        </details>
+        <details class="faq">
+          <summary>How does SmartRank work?</summary>
+          <div class="faq-body"><p>It’s a local, explainable recommender. It learns from your plays, likes and skips with time decay, blends artist and genre affinity with session momentum and time of day, then re-ranks for variety. Every recommendation explains itself and every weight is tunable. It is never trained on other users.</p></div>
+        </details>
+        <details class="faq">
+          <summary>Can I download music and listen offline?</summary>
+          <div class="faq-body"><p>Only content you’re licensed to keep: owned or local files, ad-free sources, and what your provider Premium allows. Relax doesn’t rip streams or bypass DRM. Cached and downloaded tracks stay available offline.</p></div>
+        </details>
+      </div>
+    </div>
+  </section>
+
+  <section class="section" id="donate" aria-labelledby="donate-title">
+    <div class="container">
+      <div class="donate-card reveal">
+        <div>
+          <span class="eyebrow"><span class="dot"></span>Support the project</span>
+          <h2 id="donate-title">Keep Relax independent.</h2>
+          <p class="lead">No ads, no data brokers, no subscriptions. If Relax earns a place in your day, you can send Bitcoin directly to the developer.</p>
+          <div class="btc-box">
+            <code class="addr" id="btcAddr">bc1qw8ea3s6q0djcz3296k2vzsy3jdanlcg2wzrlvy</code>
+            <button class="btn btn-ghost btn-sm" type="button" data-copy-btc>
+              <svg aria-hidden="true"><use href="#i-copy"/></svg> Copy
+            </button>
+          </div>
+          <p class="donate-note">Bitcoin only · wallet-to-wallet, no account and no processor fees. Donations are separate from Premium. Always double-check the address in your wallet app before sending.</p>
+        </div>
+        <div class="qr-wrap">
+          <img id="btcQr" width="220" height="220" alt="QR code for the Bitcoin donation address" loading="lazy">
+        </div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer class="site-footer">
+  <div class="container">
+    <div class="footer-grid">
+      <div class="footer-brand">
+        <a class="brand" href="/" aria-label="Relax home">
+          <img src="assets/logo.svg" alt="" width="30" height="30">
+          <span>Relax<sup>™</sup></span>
+        </a>
+        <p>Clean, customizable, multi-provider music. Built in Rust, shipped with honesty.</p>
+      </div>
+      <div class="footer-col">
+        <h4>Product</h4>
+        <a href="#features">Features</a>
+        <a href="#download">Download</a>
+        <a href="app/">Web app</a>
+      </div>
+      <div class="footer-col">
+        <h4>Help</h4>
+        <a href="#faq">FAQ</a>
+        <a href="#providers">Music sources</a>
+        <a href="#donate">Donate</a>
+      </div>
+      <div class="footer-col">
+        <h4>About</h4>
+        <a href="#features">SmartRank</a>
+        <a href="#download">Platforms</a>
+        <a href="#donate">Bitcoin</a>
+      </div>
+    </div>
+    <div class="footer-bottom">
+      <span>© <span id="year">2026</span> Relax™ · App code MIT OR Apache-2.0</span>
+      <span>Not affiliated with Spotify, SoundCloud, Amazon, Apple or any provider. “Relax TM” is not a registered trademark.</span>
+      <span class="no-track"><svg aria-hidden="true"><use href="#i-lock"/></svg>No cookies · no trackers · no analytics</span>
+    </div>
+  </div>
+</footer>
+
+<dialog id="auth" aria-labelledby="authTitle">
+  <div class="auth-head">
+    <span class="brand"><img src="assets/logo.svg" alt="" width="28" height="28"><span>Relax<sup>™</sup></span></span>
+    <button class="auth-close" id="authClose" type="button" aria-label="Close">
+      <svg width="14" height="14" aria-hidden="true"><use href="#i-x"/></svg>
+    </button>
+  </div>
+  <div class="auth-body" id="authBody"></div>
+</dialog>
+
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+<script src="assets/main.js" defer></script>
+</body>
+</html>

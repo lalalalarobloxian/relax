@@ -1,0 +1,2 @@
+# Large install binaries are deployed with the site but not committed.
+/downloads/
