@@ -25,6 +25,27 @@ pub fn curl_get_follow(url: &str) -> Result<String, String> {
     run(c)
 }
 
+/// Follow a URL with HEAD requests and return the final effective URL (after
+/// redirects), verifying the server answered with a success status. Used to learn
+/// the real file extension of creator-enabled original downloads.
+pub fn curl_head_effective(url: &str, headers: &[(String, String)]) -> Result<String, String> {
+    let mut c = Command::new(curl_bin());
+    let sink = if cfg!(target_os = "windows") { "NUL" } else { "/dev/null" };
+    c.arg("-sSIL").arg("--max-time").arg("20").arg("-o").arg(sink)
+        .arg("-w").arg("\n%{http_code}\t%{url_effective}").arg(url);
+    for (k, v) in headers { c.arg("-H").arg(format!("{k}: {v}")); }
+    let out = run(c)?;
+    let last = out.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("");
+    let (code, effective) = last.split_once('\t').ok_or_else(|| format!("unexpected HEAD response: {}", last.chars().take(120).collect::<String>()))?;
+    let code: u16 = code.trim().parse().unwrap_or(0);
+    let effective = effective.trim();
+    if (200..400).contains(&code) && !effective.is_empty() {
+        Ok(effective.to_string())
+    } else {
+        Err(format!("download URL answered HTTP {code}"))
+    }
+}
+
 /// Probe a URL with a 1-byte range request; returns the final HTTP status (200/206 = servable).
 /// Used to skip Archive files whose node refuses playback (401/403) and try the next candidate.
 pub fn curl_probe_range(url: &str) -> Result<u16, String> {

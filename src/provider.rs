@@ -495,6 +495,87 @@ fn sc_cached_stream(track_id: &str) -> Option<Stream> {
     None
 }
 
+fn sc_url_expiry(url: &str) -> Option<i64> {
+    // Signed SoundCloud CDN URLs carry `expires=<unix seconds>` (HLS master and
+    // progressive). Reading it lets the resolve cache live exactly as long as the
+    // URL is actually valid instead of guessing a short fixed TTL.
+    for part in url.split(['?', '&']) {
+        let (k, v) = match part.split_once('=') { Some(kv) => kv, None => continue };
+        if k.eq_ignore_ascii_case("expires") || k.eq_ignore_ascii_case("expire") {
+            if let Ok(ts) = v.trim().parse::<i64>() {
+                if ts > 1_000_000_000 { return Some(ts); }
+            }
+        }
+    }
+    None
+}
+
+fn sc_cache_until(media_url: &str) -> i64 {
+    let now = crate::account::now_unix();
+    match sc_url_expiry(media_url) {
+        // Expire our cached copy a minute before the signed URL does so the next
+        // play/prefetch re-resolves instead of handing out a dead URL.
+        Some(exp) => (exp - 60).max(now + 30).min(now + 6 * 3600),
+        None => now + 3600,
+    }
+}
+
+/// Drop a cached SoundCloud signed URL so the next resolve fetches a fresh one.
+/// Called by /api/play when the client asks for a forced refresh after a stream error.
+pub fn invalidate_stream_cache(provider: &str, track_id: &str) {
+    if provider != "soundcloud" { return; }
+    if let Ok(mut map) = sc_stream_cache().lock() {
+        map.remove(track_id.trim());
+    }
+}
+
+pub fn sc_download_url(track_id: &str) -> Result<(String, String), String> {
+    let track_id = track_id.trim();
+    if track_id.is_empty() || !track_id.chars().all(|c| c.is_ascii_digit()) {
+        return Err("That track id is not a valid SoundCloud track.".into());
+    }
+    let token = crate::oauth::user_access_token("soundcloud")
+        .map_err(|_| "SoundCloud downloads use SoundCloud's official creator-enabled download. Sign in with your SoundCloud account in Settings → Connections → SoundCloud, then try again.".to_string())?;
+    let cid = {
+        let c = sc_configured_client_id();
+        if !c.is_empty() { c } else { sc_public_client_id(false).unwrap_or_default() }
+    };
+    if cid.is_empty() {
+        return Err("Could not reach SoundCloud to prepare this download. Check your connection and try again.".into());
+    }
+    let url = format!(
+        "https://api-v2.soundcloud.com/tracks/{}/download?client_id={}",
+        crate::http::url_encode(track_id), crate::http::url_encode(&cid)
+    );
+    let headers = vec![
+        ("Authorization".to_string(), format!("OAuth {}", token.trim())),
+        ("Accept".to_string(), "application/json; charset=utf-8".to_string()),
+        ("User-Agent".to_string(), SC_USER_AGENT.to_string()),
+        ("Origin".to_string(), "https://soundcloud.com".to_string()),
+        ("Referer".to_string(), "https://soundcloud.com/".to_string()),
+    ];
+    let resp = crate::http::curl_get_with_timeout(&url, &headers, 15)
+        .map_err(|_| "SoundCloud did not respond to the download request. Check your connection and sign-in, then try again.".to_string())?;
+    let redirect = crate::json::json_str(&resp, "redirectUri")
+        .or_else(|| crate::json::json_str(&resp, "redirect_uri"))
+        .unwrap_or_default();
+    if redirect.trim().is_empty() {
+        return Err("SoundCloud did not return a download for this track. Either the creator disabled downloads, the download limit was reached, or your SoundCloud sign-in needs to be refreshed (Settings → Connections → SoundCloud → refresh/login).".into());
+    }
+    // The redirect URI is a pre-signed link to the creator's original file. Follow
+    // it once with HEAD to learn the final filename/extension; fall back to the
+    // redirect URI itself if HEAD is not supported.
+    let dl_headers = vec![("User-Agent".to_string(), SC_USER_AGENT.to_string())];
+    let effective = crate::http::curl_head_effective(&redirect, &dl_headers).unwrap_or_else(|_| redirect.clone());
+    let path = effective.split(['?', '#']).next().unwrap_or("");
+    let ext = ["mp3", "wav", "flac", "m4a", "aac", "ogg", "opus", "aiff", "aif"]
+        .iter()
+        .find(|e| path.to_lowercase().ends_with(&format!(".{e}")))
+        .map(|e| (*e).to_string())
+        .unwrap_or_else(|| "mp3".to_string());
+    Ok((effective, ext))
+}
+
 fn sc_resolve_stream(track_id: &str, max_quality: bool) -> Result<Stream, ProviderError> {
     let track_id = track_id.trim();
     if track_id.is_empty() || !track_id.chars().all(|c| c.is_ascii_digit()) {
@@ -541,11 +622,14 @@ fn sc_resolve_stream(track_id: &str, max_quality: bool) -> Result<Stream, Provid
             if let Ok(resolved) = crate::http::curl_get_with_timeout(&target, &sc_headers_with_oauth(), 5) {
                 if let Some(media_url) = crate::json::json_str(&resolved, "url") {
                     if !media_url.trim().is_empty() {
-                        if let Ok(mut map) = sc_stream_cache().lock() {
-                            let now = crate::account::now_unix();
-                            map.retain(|_, (_, _, exp)| *exp > now);
-                            if map.len() > 512 { map.clear(); }
-                            map.insert(track_id.to_string(), (media_url.clone(), t.preset.clone(), now + 900));
+                        {
+                            let exp = sc_cache_until(&media_url);
+                            if let Ok(mut map) = sc_stream_cache().lock() {
+                                let now = crate::account::now_unix();
+                                map.retain(|_, (_, _, e)| *e > now);
+                                if map.len() > 512 { map.clear(); }
+                                map.insert(track_id.to_string(), (media_url.clone(), t.preset.clone(), exp));
+                            }
                         }
                         let quality = if t.preset.contains("aac") || t.preset.contains("mp3") { PlaybackQuality::Lossy320 } else { PlaybackQuality::Lossy160 };
                         let note = if media_url.contains(".m3u8") {
@@ -1475,7 +1559,7 @@ fn lyric_words(s: &str) -> Vec<String> {
 
 fn lrclib_candidates_for(q: &str, query_words: &[String], query_phrase: &str, out: &mut Vec<LyricsHit>) {
     let url = format!("https://lrclib.net/api/search?q={}", crate::http::url_encode(q));
-    let headers = vec![("User-Agent".to_string(), "Relax/0.1.3 (lyrics lookup; local music player)".to_string())];
+    let headers = vec![("User-Agent".to_string(), "Relax/0.1.4 (lyrics lookup; local music player)".to_string())];
     let resp = match crate::http::curl_get_with_timeout(&url, &headers, 8) { Ok(r) => r, Err(_) => return };
     let mut positions: Vec<usize> = Vec::new();
     let mut from = 0usize;
@@ -1597,13 +1681,11 @@ pub fn lyrics_search(query: &str, limit: usize) -> Vec<Track> {
     let _ = total;
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(6);
     let mut scored: Vec<(i32, Track)> = Vec::new();
-    let mut received = 0usize;
     loop {
         let remain = deadline.saturating_duration_since(std::time::Instant::now());
         if remain.is_zero() { break; }
         match rx.recv_timeout(remain) {
             Ok((idx, t)) => {
-                received += 1;
                 let hit = &top[idx];
                 let mut score = (top.len() as i32 - idx as i32) * 25 + hit.score / 2;
                 let tnorm = lyric_words(&t.title).join(" ");
@@ -1766,6 +1848,37 @@ mod archive_tests {
         assert_eq!(v[0].artist, "Rick Astley");
         assert_eq!(v[0].duration_ms, 213000);
         assert_eq!(v[1].id, "abc123XYZ_-");
+    }
+}
+
+#[cfg(test)]
+mod sc_cache_tests {
+    use super::*;
+    #[test]
+    fn reads_signed_url_expiry_and_clamps_cache_ttl() {
+        let now = crate::account::now_unix();
+        let future = now + 14400;
+        let url = format!("https://cf-hls-media.sndcdn.com/playlist/abc.m3u8?Policy=xyz&Signature=abc&Key-Pair-Id=K&expires={future}");
+        assert_eq!(sc_url_expiry(&url), Some(future));
+        let until = sc_cache_until(&url);
+        assert!(until <= future - 60 && until >= future - 60);
+        assert_eq!(sc_url_expiry("https://example.com/a.mp3?expire=notanumber"), None);
+        assert!(sc_cache_until("https://example.com/a.mp3") >= now + 3000);
+    }
+    #[test]
+    fn invalidate_drops_only_soundcloud_cache_entry() {
+        let exp = crate::account::now_unix() + 600;
+        if let Ok(mut map) = sc_stream_cache().lock() {
+            map.insert("test-invalidate".into(), ("https://x/a.m3u8".into(), "aac_160k".into(), exp));
+            map.insert("test-invalidate-2".into(), ("https://x/b.m3u8".into(), "aac_160k".into(), exp));
+        }
+        assert!(sc_cached_stream("test-invalidate").is_some());
+        invalidate_stream_cache("soundcloud", "test-invalidate");
+        assert!(sc_cached_stream("test-invalidate").is_none());
+        invalidate_stream_cache("archive", "test-invalidate-2");
+        assert!(sc_cached_stream("test-invalidate-2").is_some());
+        invalidate_stream_cache("soundcloud", "test-invalidate-2");
+        assert!(sc_cached_stream("test-invalidate-2").is_none());
     }
 }
 

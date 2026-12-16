@@ -46,7 +46,7 @@
     <button type="button" class="side-item" onclick="go('library');libTab('queue')"><span data-icon="queue"></span> Queue</button>
     <button type="button" class="side-item" onclick="go('library');libTab('stats')"><span data-icon="chart"></span> Stats</button>
     <div class="side-section">Support</div>
-    <button type="button" class="side-item" onclick="go('settings');setTimeout(()=>document.getElementById('connections')?.scrollIntoView({behavior:'smooth'}),50)"><span data-icon="plug"></span> Connections</button>
+    <button type="button" class="side-item" onclick="go('settings');setTimeout(()=>settingsTab('sources',{scrollTo:'connectionsCard'}),60)"><span data-icon="plug"></span> Connections</button>
     <button type="button" class="side-item" onclick="go('donate')"><span data-icon="heart"></span> Donate</button>
     <button type="button" class="side-item" onclick="go('feedback')"><span data-icon="thumbsUp"></span> Feedback</button>
     <button type="button" class="side-item" onclick="go('premium')"><span data-icon="sparkles"></span> Premium $0.10</button>
@@ -101,141 +101,216 @@
     </section>
 
     <section id="view-settings" class="view" hidden>
-      <h2>Settings</h2><p class="muted small">Everything customizable. Saved on your device.</p>
+      <div class="settings-head">
+        <div>
+          <h2>Settings</h2>
+          <p class="muted small" style="margin:2px 0 0">Everything customizable. Appearance applies instantly on this device; press <b>Save settings</b> to sync everything to your cloud account.</p>
+        </div>
+        <div class="settings-search"><span data-icon="search"></span><input id="settingsFilter" type="search" placeholder="Find a setting…" aria-label="Find a setting" oninput="filterSettings(this.value)"></div>
+      </div>
+      <div class="settings-tabs" role="tablist" aria-label="Settings sections">
+        <button class="settings-tab active" role="tab" aria-selected="true" data-stab="appearance" onclick="settingsTab('appearance')"><span data-icon="sparkles"></span> Appearance</button>
+        <button class="settings-tab" role="tab" aria-selected="false" data-stab="playback" onclick="settingsTab('playback')"><span data-icon="music"></span> Playback &amp; audio</button>
+        <button class="settings-tab" role="tab" aria-selected="false" data-stab="sources" onclick="settingsTab('sources')"><span data-icon="plug"></span> Sources &amp; connections</button>
+        <button class="settings-tab" role="tab" aria-selected="false" data-stab="smartrank" onclick="settingsTab('smartrank')"><span data-icon="chart"></span> SmartRank</button>
+        <button class="settings-tab" role="tab" aria-selected="false" data-stab="cloud" onclick="settingsTab('cloud')"><span data-icon="cloud"></span> Cloud &amp; profile</button>
+        <button class="settings-tab" role="tab" aria-selected="false" data-stab="about" onclick="settingsTab('about')"><span data-icon="help"></span> Updates &amp; about</button>
+      </div>
+      <div id="settingsNoMatch" class="card muted" hidden>No settings match that search. Try a word like “theme”, “EQ”, “SoundCloud” or “quality”.</div>
 
-      <div class="card"><h3>Presets</h3>
-        <p class="muted small">One click. Applies + saves.</p>
-        <h4 class="small">Quality</h4><div class="chips">
-          <button class="chip" onclick="applyQualityPreset('data-saver')">Data saver</button>
-          <button class="chip" onclick="applyQualityPreset('balanced')">Balanced</button>
-          <button class="chip" onclick="applyQualityPreset('high')">High</button>
-          <button class="chip" onclick="applyQualityPreset('lossless')">Lossless</button>
-          <button class="chip" onclick="applyQualityPreset('auto')">Auto</button></div>
-        <h4 class="small">SmartRank</h4><div class="chips">
-          <button class="chip" onclick="applyRankPreset('balanced')">Balanced</button>
-          <button class="chip" onclick="applyRankPreset('familiar')">Familiar</button>
-          <button class="chip" onclick="applyRankPreset('discover')">Discover</button>
-          <button class="chip" onclick="applyRankPreset('fresh')">Fresh</button>
-          <button class="chip" onclick="applyRankPreset('noad')">No-ad</button></div>
-        <h4 class="small">Appearance</h4><div class="chips">
-          <button class="chip" onclick="applyLookPreset('clean')">Clean</button>
-          <button class="chip" onclick="applyLookPreset('corporate')">Corporate</button>
-          <button class="chip" onclick="applyLookPreset('glass3d')">Liquid Glass 3D</button>
-          <button class="chip" onclick="applyLookPreset('oled')">OLED</button>
-          <button class="chip" onclick="applyLookPreset('contrast')">High contrast</button>
-          <button class="chip" onclick="applyLookPreset('green')">Spotify-like</button></div>
+      <div class="settings-pane" data-pane="appearance">
+        <div class="card"><h3>Appearance presets</h3>
+          <p class="muted small">One click. Applies + saves.</p>
+          <div class="chips">
+            <button class="chip" onclick="applyLookPreset('clean')">Clean</button>
+            <button class="chip" onclick="applyLookPreset('corporate')">Corporate</button>
+            <button class="chip" onclick="applyLookPreset('glass3d')">Liquid Glass 3D</button>
+            <button class="chip" onclick="applyLookPreset('oled')">OLED</button>
+            <button class="chip" onclick="applyLookPreset('contrast')">High contrast</button>
+            <button class="chip" onclick="applyLookPreset('green')">Spotify-like</button>
+          </div>
+        </div>
+
+        <div class="card"><h3>Theme, Liquid Glass &amp; 3D</h3>
+          <label>Theme
+            <select id="s_theme">
+              <option value="dark">Dark</option><option value="light">Light</option>
+              <option value="liquid-glass">Liquid Glass (dark)</option><option value="glass-light">Liquid Glass (light)</option>
+              <option value="corporate">Corporate (slate blue)</option><option value="green">Green (Spotify-like)</option>
+              <option value="midnight">Midnight</option><option value="oled">OLED black</option><option value="nord">Nord</option>
+              <option value="dracula">Dracula</option><option value="rose">Rose</option><option value="amber">Amber</option>
+              <option value="mono">Mono</option><option value="solarized">Solarized Light</option><option value="solarized-dark">Solarized Dark</option>
+              <option value="high-contrast">High contrast</option>
+            </select></label>
+          <h4>Surfaces</h4>
+          <label class="row"><input type="checkbox" id="s_glass"> Liquid glass surfaces (frosted blur)</label>
+          <label class="row"><input type="checkbox" id="s_3d"> 3D liquid glass (depth + hover tilt + sheen)</label>
+          <div class="settings-grid">
+            <label>Glass blur <input type="range" id="s_glass_blur" min="0" max="40" step="1" value="18"></label>
+            <label>Panel opacity <input type="range" id="s_glass_alpha" min="0.1" max="1" step="0.02" value="0.55"></label>
+            <label>Glass saturation <input type="range" id="s_glass_sat" min="1" max="3" step="0.05" value="1.5"></label>
+          </div>
+          <h4>3D &amp; motion</h4>
+          <div class="settings-grid">
+            <label>3D depth / tilt <input type="range" id="s_tilt" min="0" max="16" step="1" value="6"></label>
+            <label>Perspective <input type="range" id="s_perspective" min="400" max="2000" step="50" value="900"></label>
+            <label>Shadow strength <input type="range" id="s_shadow" min="0" max="2" step="0.05" value="1"></label>
+            <label>Motion speed <input type="range" id="s_motion" min="0" max="0.6" step="0.02" value="0.16"></label>
+          </div>
+        </div>
+
+        <div class="card"><h3>Colors</h3>
+          <p class="muted small">Pick a theme above for a balanced palette, or fine-tune every color here. Saving colors marks them as custom so your theme keeps them.</p>
+          <div class="color-grid">
+            <label>Accent <input type="color" id="s_accent" value="#0b7d6b"></label>
+            <label>Background <input type="color" id="s_bg" value="#0e1014"></label>
+            <label>Card <input type="color" id="s_card" value="#171a21"></label>
+            <label>Text <input type="color" id="s_text" value="#f3f4f6"></label>
+            <label>Muted text <input type="color" id="s_muted" value="#9aa3b2"></label>
+            <label>Secondary accent <input type="color" id="s_accent2" value="#7c5cff"></label>
+            <label>Border <input type="color" id="s_line" value="#262a33"></label>
+          </div>
+        </div>
+
+        <div class="card"><h3>Layout &amp; readability</h3>
+          <div class="settings-grid">
+            <label>Font style
+              <select id="s_font_family">
+                <option value="system">System (default)</option>
+                <option value="rounded">Rounded</option>
+                <option value="serif">Serif</option>
+                <option value="mono">Monospace</option>
+              </select></label>
+            <label>Corner radius <input type="range" id="s_radius" min="0" max="28" step="1" value="14"></label>
+            <label>Density <input type="range" id="s_density" min="0.7" max="1.4" step="0.05" value="1"></label>
+            <label>Font size <input type="range" id="s_font_scale" min="0.85" max="1.3" step="0.02" value="1"></label>
+            <label>Sidebar width <input type="range" id="s_sidebar_w" min="180" max="340" step="4" value="248"></label>
+            <label>Spacing <input type="range" id="s_spacing" min="0.7" max="1.5" step="0.05" value="1"></label>
+          </div>
+          <button class="ghost" onclick="resetLook()">Reset look</button>
+        </div>
+
+        <div class="card"><h3>Player &amp; motion</h3>
+          <label class="row"><input type="checkbox" id="s_compact_player"> Compact player bar (smaller controls, more room for music)</label>
+          <label class="row"><input type="checkbox" id="s_hide_covers"> Hide cover art in lists and the player</label>
+          <label class="row"><input type="checkbox" id="s_reduce_motion"> Reduce motion (turn off transitions and 3D hover tilt)</label>
+          <p class="muted small">Compact player and reduced motion also help on slower devices and save RAM.</p>
+        </div>
       </div>
 
-      <div class="card"><h3>Theme, Liquid Glass &amp; 3D</h3>
-        <label>Theme
-          <select id="s_theme">
-            <option value="dark">Dark</option><option value="light">Light</option>
-            <option value="liquid-glass">Liquid Glass (dark)</option><option value="glass-light">Liquid Glass (light)</option>
-            <option value="corporate">Corporate (slate blue)</option><option value="green">Green (Spotify-like)</option>
-            <option value="midnight">Midnight</option><option value="oled">OLED black</option><option value="nord">Nord</option>
-            <option value="dracula">Dracula</option><option value="rose">Rose</option><option value="amber">Amber</option>
-            <option value="mono">Mono</option><option value="solarized">Solarized Light</option><option value="solarized-dark">Solarized Dark</option>
-            <option value="high-contrast">High contrast</option>
-          </select></label>
-        <label class="row"><input type="checkbox" id="s_glass"> Liquid glass surfaces (frosted blur)</label>
-        <label class="row"><input type="checkbox" id="s_3d"> 3D liquid glass (depth + hover tilt + sheen)</label>
-        <label>Glass blur <input type="range" id="s_glass_blur" min="0" max="40" step="1" value="18"></label>
-        <label>Panel opacity <input type="range" id="s_glass_alpha" min="0.1" max="1" step="0.02" value="0.55"></label>
-        <label>Glass saturation <input type="range" id="s_glass_sat" min="1" max="3" step="0.05" value="1.5"></label>
-        <label>3D depth / tilt <input type="range" id="s_tilt" min="0" max="16" step="1" value="6"></label>
-        <label>Perspective <input type="range" id="s_perspective" min="400" max="2000" step="50" value="900"></label>
-        <label>Shadow strength <input type="range" id="s_shadow" min="0" max="2" step="0.05" value="1"></label>
-        <label>Motion speed <input type="range" id="s_motion" min="0" max="0.6" step="0.02" value="0.16"></label>
+      <div class="settings-pane" data-pane="playback" hidden>
+        <div class="card"><h3>Quality presets</h3>
+          <p class="muted small">One click. Applies + saves. Highest available quality; Relax can’t exceed what the source offers.</p>
+          <div class="chips">
+            <button class="chip" onclick="applyQualityPreset('data-saver')">Data saver</button>
+            <button class="chip" onclick="applyQualityPreset('balanced')">Balanced</button>
+            <button class="chip" onclick="applyQualityPreset('high')">High</button>
+            <button class="chip" onclick="applyQualityPreset('lossless')">Lossless</button>
+            <button class="chip" onclick="applyQualityPreset('auto')">Auto</button>
+          </div>
+        </div>
+
+        <div class="card"><h3>Audio quality <span class="muted small">highest available; can't exceed source</span></h3>
+          <label class="row"><input type="checkbox" id="s_max_quality"> Max quality (never downgrade)</label>
+          <label>Preferred quality <select id="s_preferred_quality"><option value="lossy96">96</option><option value="lossy160">160</option><option value="lossy320">320</option><option value="lossless">Lossless</option><option value="hires">Hi-Res</option></select></label>
+        </div>
+
+        <div class="card"><h3>Equalizer + Balance <span class="muted small">real Web Audio; honest</span></h3>
+          <div class="settings-grid">
+            <label>Bass <input type="range" id="eqBass" min="-12" max="12" step="1" value="0"></label>
+            <label>Mid <input type="range" id="eqMid" min="-12" max="12" step="1" value="0"></label>
+            <label>Treble <input type="range" id="eqTreble" min="-12" max="12" step="1" value="0"></label>
+            <label>Balance <input type="range" id="eqBalance" min="-1" max="1" step="0.05" value="0"></label>
+          </div>
+          <label class="row"><input type="checkbox" id="eqMaxQ"> Highest quality (never downgrade)</label>
+          <button class="ghost" onclick="resetSound()">Reset sound</button>
+          <p class="muted small">Tempo/speed (0.5x–2x) and the sleep timer live in the player bar. EQ/Balance apply to streams Relax can route through Web Audio; some external streams play direct because of browser CORS limits.</p>
+        </div>
       </div>
 
-      <div class="card"><h3>Colors</h3>
-        <label>Accent <input type="color" id="s_accent" value="#0b7d6b"></label>
-        <label>Background <input type="color" id="s_bg" value="#0e1014"></label>
-        <label>Card <input type="color" id="s_card" value="#171a21"></label>
-        <label>Text <input type="color" id="s_text" value="#f3f4f6"></label>
-        <label>Muted text <input type="color" id="s_muted" value="#9aa3b2"></label>
-        <label>Secondary accent <input type="color" id="s_accent2" value="#7c5cff"></label>
-        <label>Border <input type="color" id="s_line" value="#262a33"></label>
+      <div class="settings-pane" data-pane="sources" hidden>
+        <div class="card" id="connectionsCard"><h3><span data-icon="plug"></span> Connections <span class="muted small">Spotify · SoundCloud · YouTube Music/Google · Amazon · other</span></h3>
+          <p class="muted small"><b>Easy, in-app, no command line.</b> Save your provider app keys, register the redirect URI shown under each provider, then use its <b>Login</b> button (OAuth). <b>Official APIs only; not affiliated; no scraping/paywall bypass; no ad removal; quality needs your provider tier.</b> Keys + refresh tokens kept <b>local-only on this device, never synced/logged.</b> When you log in to your Relax cloud account, saved connections <b>restore</b> (provider sign-in tokens stay on each device). <i>Provider reality still applies (see each provider's note) — not verified offline.</i> SoundCloud sign-in also enables downloading tracks whose creator turned on downloads.</p>
+          <div id="connections" class="list"></div>
+        </div>
+
+        <div class="card"><h3>Local music</h3>
+          <label>Folder <input type="text" id="s_local_music_dir" placeholder="music"></label>
+          <p class="muted small">Folder on this device scanned for your own audio files (mp3, m4a, flac, wav, ogg, opus).</p>
+        </div>
+
+        <div class="card"><h3>No-Ad mode <span class="tag free">Free</span></h3>
+          <label class="row"><input type="checkbox" id="s_no_ad_mode"> Strict ad-free sources + local blocklist</label>
+          <p class="muted small"><b>Actually works like this:</b> when on, ad-supported sources (e.g. Spotify/SoundCloud/streams with ads) are <b>hidden from search + recommendations</b> — you only see ad-free ones (local files, commercial-free radio, Internet Archive). Relax itself serves zero ads. It <b>cannot strip ads a provider embeds</b> in its own stream. FAQ.</p></div>
+
+        <div class="card"><h3>Automatic routing <span class="tag free">Free</span></h3>
+          <p class="muted small">Let Relax pick the best available source across providers when the same song exists in more than one place.</p>
+          <label class="row"><input type="checkbox" id="s_auto_routing"> Auto best source across providers</label></div>
+
+        <div class="card"><h3>Local cache &amp; offline <span class="tag free">Free</span></h3>
+          <label class="row"><input type="checkbox" id="s_cache_enabled"> Cache legally-permitted tracks</label>
+          <label class="row"><input type="checkbox" id="s_reduced_data"> Reduced data / adaptive bitrate</label>
+          <label>Network <select id="s_network_mode"><option value="auto">Auto</option><option value="wifi-only">Wi-Fi only</option><option value="data-saver">Data saver</option><option value="offline">Offline</option></select></label>
+          <button class="ghost" onclick="clearCache()">Clear cache</button>
+          <p class="muted small">Only sources that permit caching are stored locally. Nothing is ripped or bypassed.</p></div>
       </div>
 
-      <div class="card"><h3>Layout &amp; readability</h3>
-        <label>Corner radius <input type="range" id="s_radius" min="0" max="28" step="1" value="14"></label>
-        <label>Density <input type="range" id="s_density" min="0.7" max="1.4" step="0.05" value="1"></label>
-        <label>Font size <input type="range" id="s_font_scale" min="0.85" max="1.3" step="0.02" value="1"></label>
-        <label>Sidebar width <input type="range" id="s_sidebar_w" min="180" max="340" step="4" value="248"></label>
-        <label>Spacing <input type="range" id="s_spacing" min="0.7" max="1.5" step="0.05" value="1"></label>
-        <button class="ghost" onclick="resetLook()">Reset look</button>
+      <div class="settings-pane" data-pane="smartrank" hidden>
+        <div class="card"><h3>SmartRank presets</h3>
+          <p class="muted small">One click tunes every weight below for a listening style; fine-tune any value after.</p>
+          <div class="chips">
+            <button class="chip" onclick="applyRankPreset('balanced')">Balanced</button>
+            <button class="chip" onclick="applyRankPreset('familiar')">Familiar</button>
+            <button class="chip" onclick="applyRankPreset('discover')">Discover</button>
+            <button class="chip" onclick="applyRankPreset('fresh')">Fresh</button>
+            <button class="chip" onclick="applyRankPreset('noad')">No-ad</button>
+          </div>
+        </div>
+        <div class="card"><h3>SmartRank algorithm <span class="muted small">customize every weight</span></h3>
+          <p class="muted small">Higher weight = more influence. Changes save when you press <b>Save settings</b>.</p>
+          <div id="weights"></div>
+        </div>
       </div>
 
-      <div class="card"><h3>Audio quality <span class="muted small">highest available; can't exceed source</span></h3>
-        <label class="row"><input type="checkbox" id="s_max_quality"> Max quality (never downgrade)</label>
-        <label>Preferred quality <select id="s_preferred_quality"><option value="lossy96">96</option><option value="lossy160">160</option><option value="lossy320">320</option><option value="lossless">Lossless</option><option value="hires">Hi-Res</option></select></label>
+      <div class="settings-pane" data-pane="cloud" hidden>
+        <div class="card" id="cloudCard"><h3><span data-icon="cloud"></span> Cloud account — your one account</h3>
+          <p class="muted small">Just a <b>username + password</b>. No email, no verification codes, nothing to install. Your profile, settings and music connections follow you when you log in anywhere. Provider keys are never synced.</p>
+          <div id="cloudStatus" class="muted small"></div>
+          <div class="row" style="flex-wrap:wrap"><input type="text" id="cu" placeholder="username" style="max-width:180px" autocomplete="username"><input type="password" id="cp" placeholder="password" style="max-width:180px" autocomplete="current-password"></div>
+          <div class="row" style="flex-wrap:wrap"><button class="primary" onclick="cloudRegister()">Create cloud account</button><button class="ghost" onclick="cloudLogin()">Log in</button><button class="ghost" onclick="cloudLogout()">Log out</button></div>
+
+          <h4 class="small" style="margin-top:14px">Your profile</h4>
+          <p class="muted small" id="profileHint">Log in above, then make it yours. Saved to your cloud account.</p>
+          <div class="row" style="flex-wrap:wrap"><input type="text" id="p_display" placeholder="Display name" style="max-width:220px">
+            <label class="row" style="margin:0">Accent <input type="color" id="p_accent" value="#0b7d6b"></label></div>
+          <div class="row" style="flex-wrap:wrap"><input type="text" id="p_avatar" placeholder="Initial (e.g. A)" maxlength="4" style="max-width:130px">
+            <input type="text" id="p_bio" placeholder="Short bio (optional)" style="max-width:320px"></div>
+          <div class="row"><button class="primary" onclick="saveCloudProfile()">Save profile</button></div>
+
+          <h4 class="small" style="margin-top:14px">Sync everywhere</h4>
+          <div class="row" style="flex-wrap:wrap"><button class="ghost" onclick="cloudSyncUp()"><span data-icon="upload"></span> Sync up</button><button class="ghost" onclick="cloudSyncDown()"><span data-icon="download"></span> Sync down</button></div>
+          <details style="margin-top:10px">
+            <summary class="small muted">Owner setup (once — skip unless you're the Relax owner)</summary>
+            <p class="muted small">Relax syncs to <b>your own Supabase project</b>. Paste your Supabase <b>Project ID</b> once (the letters/numbers in your project URL). That's the only value needed here — everyone else just uses their cloud account above. Until it's set, sync uses this Relax server.</p>
+            <div class="row"><input type="text" id="sb_id" placeholder="Supabase Project ID" style="max-width:300px"><button class="ghost" onclick="saveSupabase()">Save ID</button></div>
+          </details>
+          <div id="sbStatus" class="muted small"></div>
+        </div>
       </div>
 
-      <div class="card"><h3>Equalizer + Balance <span class="muted small">real Web Audio; honest</span></h3>
-        <label>Bass <input type="range" id="eqBass" min="-12" max="12" step="1" value="0"></label>
-        <label>Mid <input type="range" id="eqMid" min="-12" max="12" step="1" value="0"></label>
-        <label>Treble <input type="range" id="eqTreble" min="-12" max="12" step="1" value="0"></label>
-        <label>Balance <input type="range" id="eqBalance" min="-1" max="1" step="0.05" value="0"></label>
-        <label class="row"><input type="checkbox" id="eqMaxQ"> Highest quality (never downgrade)</label>
-        <button class="ghost" onclick="resetSound()">Reset sound</button>
-        <p class="muted small">Tempo/speed lives in the player bar (0.5x–2x). EQ/Balance apply to direct streams.</p>
+      <div class="settings-pane" data-pane="about" hidden>
+        <div class="card"><h3>Updates (GitHub)</h3>
+          <p class="muted small">Relax checks GitHub releases once every time the app starts — if a newer version exists it downloads, installs, and restarts itself automatically. You can also check right now with the button. Enter your repo once (`owner/repo` or the full GitHub URL; saved on this device by the server) and publish a Release with <b>Relax-Setup.exe</b> attached. Current version: <b id="appVersion">0.1.4</b>.</p>
+          <div class="row" style="flex-wrap:wrap"><input type="text" id="ghRepo" placeholder="owner/repo (e.g. yourname/relax)" style="max-width:300px"><button class="ghost" onclick="saveGhRepo()">Save &amp; check</button></div>
+          <div id="updStatus" class="muted small"></div>
+          <div class="row"><a id="updLink" class="primary" style="padding:9px 14px;border-radius:999px;text-decoration:none" href="#" target="_blank" rel="noopener" hidden>Download update</a></div></div>
+
+        <div class="card"><h3>Support</h3><div class="row" style="flex-wrap:wrap"><button class="ghost" onclick="go('donate')"><span data-icon="heart"></span> Donate</button><button class="ghost" onclick="go('premium')"><span data-icon="sparkles"></span> Premium $0.10 (optional)</button></div><p class="muted small">Everything free right now. Relax is not affiliated with any provider, serves zero ads, and avoids ripping or bypassing paywalls/DRM.</p></div>
+
+        <div class="card"><h3><span data-icon="help"></span> FAQ</h3><pre id="faq" class="doc"></pre></div>
+
+        <div class="card"><h3><span data-icon="tag"></span> Credits</h3><pre id="credits" class="doc"></pre><button class="ghost" onclick="go('donate')"><span data-icon="heart"></span> Donate</button><div class="muted small" style="margin-top:1rem">Relax TM · not affiliated · no ads · everything free · honest</div></div>
       </div>
-
-      <div class="card" id="cloudCard"><h3><span data-icon="cloud"></span> Cloud account — your one account</h3>
-        <p class="muted small">Just a <b>username + password</b>. No email, no verification codes, nothing to install. Your profile, settings and music connections follow you when you log in anywhere. Provider keys are never synced.</p>
-        <div id="cloudStatus" class="muted small"></div>
-        <div class="row"><input type="text" id="cu" placeholder="username" style="max-width:180px" autocomplete="username"><input type="password" id="cp" placeholder="password" style="max-width:180px" autocomplete="current-password"></div>
-        <div class="row"><button class="primary" onclick="cloudRegister()">Create cloud account</button><button class="ghost" onclick="cloudLogin()">Log in</button><button class="ghost" onclick="cloudLogout()">Log out</button></div>
-
-        <h4 class="small" style="margin-top:14px">Your profile</h4>
-        <p class="muted small" id="profileHint">Log in above, then make it yours. Saved to your cloud account.</p>
-        <div class="row"><input type="text" id="p_display" placeholder="Display name" style="max-width:220px">
-          <label class="row" style="margin:0">Accent <input type="color" id="p_accent" value="#0b7d6b"></label></div>
-        <div class="row"><input type="text" id="p_avatar" placeholder="Initial (e.g. A)" maxlength="4" style="max-width:130px">
-          <input type="text" id="p_bio" placeholder="Short bio (optional)" style="max-width:320px"></div>
-        <div class="row"><button class="primary" onclick="saveCloudProfile()">Save profile</button></div>
-
-        <h4 class="small" style="margin-top:14px">Sync everywhere</h4>
-        <div class="row"><button class="ghost" onclick="cloudSyncUp()"><span data-icon="upload"></span> Sync up</button><button class="ghost" onclick="cloudSyncDown()"><span data-icon="download"></span> Sync down</button></div>
-        <details style="margin-top:10px">
-          <summary class="small muted">Owner setup (once — skip unless you're the Relax owner)</summary>
-          <p class="muted small">Relax syncs to <b>your own Supabase project</b>. Paste your Supabase <b>Project ID</b> once (the letters/numbers in your project URL). That's the only value needed here — everyone else just uses their cloud account above. Until it's set, sync uses this Relax server.</p>
-          <div class="row"><input type="text" id="sb_id" placeholder="Supabase Project ID" style="max-width:300px"><button class="ghost" onclick="saveSupabase()">Save ID</button></div>
-        </details>
-        <div id="sbStatus" class="muted small"></div>
-      </div>
-
-      <div class="card" id="connectionsCard"><h3><span data-icon="plug"></span> Connections <span class="muted small">Spotify · SoundCloud · YouTube Music/Google · Amazon · other</span></h3>
-        <p class="muted small"><b>Easy, in-app, no command line.</b> Save your provider app keys, register the redirect URI shown under each provider, then use its <b>Login</b> button (OAuth). <b>Official APIs only; not affiliated; no scraping/paywall bypass; no ad removal; quality needs your provider tier.</b> Keys + refresh tokens kept <b>local-only on this device, never synced/logged.</b> When you log in to your Relax cloud account, saved connections <b>restore</b> (provider sign-in tokens stay on each device). <i>Provider reality still applies (see each provider's note) — not verified offline.</i></p>
-        <div id="connections" class="list"></div>
-      </div>
-
-      <div class="card"><h3>No-Ad mode <span class="tag free">Free</span></h3>
-        <label class="row"><input type="checkbox" id="s_no_ad_mode"> Strict ad-free sources + local blocklist</label>
-        <p class="muted small"><b>Actually works like this:</b> when on, ad-supported sources (e.g. Spotify/SoundCloud/streams with ads) are <b>hidden from search + recommendations</b> — you only see ad-free ones (local files, commercial-free radio, Internet Archive). Relax itself serves zero ads. It <b>cannot strip ads a provider embeds</b> in its own stream. FAQ.</p></div>
-
-      <div class="card"><h3>Automatic routing <span class="tag free">Free</span></h3><label class="row"><input type="checkbox" id="s_auto_routing"> Auto best source across providers</label></div>
-
-      <div class="card"><h3>Local cache &amp; offline <span class="tag free">Free</span></h3>
-        <label class="row"><input type="checkbox" id="s_cache_enabled"> Cache legally-permitted tracks</label>
-        <label class="row"><input type="checkbox" id="s_reduced_data"> Reduced data / adaptive bitrate</label>
-        <label>Network <select id="s_network_mode"><option value="auto">Auto</option><option value="wifi-only">Wi-Fi only</option><option value="data-saver">Data saver</option><option value="offline">Offline</option></select></label>
-        <button class="ghost" onclick="clearCache()">Clear cache</button></div>
-
-      <div class="card"><h3>SmartRank algorithm <span class="muted small">customize every weight</span></h3><div id="weights"></div></div>
-      <div class="card"><h3>Local music</h3><label>Folder <input type="text" id="s_local_music_dir" placeholder="music"></label></div>
-      <div class="card"><h3>Updates (GitHub)</h3>
-        <p class="muted small">Relax checks GitHub releases once every time the app starts — if a newer version exists it downloads, installs, and restarts itself automatically. You can also check right now with the button. Enter your repo once (`owner/repo` or the full GitHub URL; saved on this device by the server) and publish a Release with <b>Relax-Setup.exe</b> attached. Current version: <b>0.1.3</b>.</p>
-        <div class="row"><input type="text" id="ghRepo" placeholder="owner/repo (e.g. yourname/relax)" style="max-width:300px"><button class="ghost" onclick="saveGhRepo()">Save &amp; check</button></div>
-        <div id="updStatus" class="muted small"></div>
-        <div class="row"><a id="updLink" class="primary" style="padding:9px 14px;border-radius:999px;text-decoration:none" href="#" target="_blank" rel="noopener" hidden>Download update</a></div></div>
-
-      <div class="card"><h3>Support</h3><button class="ghost" onclick="go('donate')"><span data-icon="heart"></span> Donate</button><button class="ghost" onclick="go('premium')"><span data-icon="sparkles"></span> Premium $0.10 (optional)</button><p class="muted small">Everything free right now.</p></div>
-
-      <div class="card"><h3><span data-icon="help"></span> FAQ</h3><pre id="faq" class="doc"></pre></div>
-
-      <div class="card"><h3><span data-icon="tag"></span> Credits</h3><pre id="credits" class="doc"></pre><button class="ghost" onclick="go('donate')"><span data-icon="heart"></span> Donate</button><div class="muted small" style="margin-top:1rem">Relax TM · not affiliated · no ads · everything free · honest</div></div>
     </section>
 
     <section id="view-feedback" class="view" hidden><h2>Feedback</h2><div class="card">

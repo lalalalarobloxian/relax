@@ -512,8 +512,8 @@ fn provider_connect_json(provider: &str) -> String {
         "soundcloud" => ("SoundCloud",
             "SOUNDCLOUD_CLIENT_ID + SOUNDCLOUD_CLIENT_SECRET (OAuth 2.1 PKCE login below; redirect URI shown below)",
             soundcloud_ready,
-            "1) Register a SoundCloud app → copy Client ID + Secret. 2) Add the exact redirect URI shown below to the app. 3) Paste them here, Save, then press Login with SoundCloud. Search can also work with app credentials alone. NOTE: ToS-limited; no scraping; no ad removal; not affiliated.",
-            "Official SoundCloud API only (Authorization: OAuth). Not verified offline.",
+            "1) Register a SoundCloud app → copy Client ID + Secret. 2) Add the exact redirect URI shown below to the app. 3) Paste them here, Save, then press Login with SoundCloud. Search and HLS playback can also work with public web credentials alone; signing in with SoundCloud also enables downloading originals for tracks whose creator turned downloads on. NOTE: ToS-limited; no scraping; no ad removal; not affiliated.",
+            "Official SoundCloud API only (Authorization: OAuth). Downloads only for creator-enabled tracks via SoundCloud's official download endpoint. Not verified offline.",
             true, true),
         "amazon" => ("Amazon Music",
             "AMAZON_CLIENT_ID + AMAZON_CLIENT_SECRET (Login with Amazon security profile; redirect URI shown below)",
@@ -1492,6 +1492,38 @@ fn search_cache_put(key: String, tracks: Vec<Track>) {
     }
 }
 
+// Per-provider search result cache: repeated and related searches (same artist/
+// genre/title variant across "all" fan-out, SmartRank upNext, artist pages, and
+// Load more) reuse recent provider answers instead of re-hitting every network API.
+fn provider_search_cache() -> &'static std::sync::Mutex<std::collections::HashMap<String, (i64, Vec<Track>)>> {
+    static CACHE: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<String, (i64, Vec<Track>)>>> = std::sync::OnceLock::new();
+    CACHE.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
+}
+fn provider_search_cache_get(key: &str) -> Option<Vec<Track>> {
+    let now = account::now_unix();
+    if let Ok(map) = provider_search_cache().lock() {
+        if let Some((at, tracks)) = map.get(key) {
+            if now - *at < 120 { return Some(tracks.clone()); }
+        }
+    }
+    None
+}
+fn provider_search_cache_put(key: String, tracks: Vec<Track>) {
+    if tracks.is_empty() { return; }
+    if let Ok(mut map) = provider_search_cache().lock() {
+        let now = account::now_unix();
+        map.retain(|_, (at, _)| now - *at < 120);
+        if map.len() > 256 { map.clear(); }
+        map.insert(key, (now, tracks));
+    }
+}
+fn cached_provider_search(key: &str, run: impl FnOnce() -> Vec<Track>) -> Vec<Track> {
+    if let Some(hit) = provider_search_cache_get(key) { return hit; }
+    let fresh = run();
+    if !fresh.is_empty() { provider_search_cache_put(key.to_string(), fresh.clone()); }
+    fresh
+}
+
 fn recommend_candidates_cache() -> &'static std::sync::Mutex<std::collections::HashMap<String, (i64, Vec<Track>)>> {
     static CACHE: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<String, (i64, Vec<Track>)>>> = std::sync::OnceLock::new();
     CACHE.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
@@ -1697,7 +1729,7 @@ fn mb_genres_for_artist(artist: &str) -> Vec<String> {
         }
     }
     let url = format!("https://musicbrainz.org/ws/2/artist/?query=artist:{}&fmt=json&limit=1", crate::http::url_encode(artist));
-    let headers = vec![("User-Agent".to_string(), "Relax/0.1.3 (local music player; genre lookup)".to_string()), ("Accept".to_string(), "application/json".to_string())];
+    let headers = vec![("User-Agent".to_string(), "Relax/0.1.4 (local music player; genre lookup)".to_string()), ("Accept".to_string(), "application/json".to_string())];
     let mut genres: Vec<String> = Vec::new();
     if let Ok(resp) = crate::http::curl_get_with_timeout(&url, &headers, 5) {
         for marker in ["\"genres\":[", "\"tags\":["] {
@@ -1958,16 +1990,21 @@ fn route(app: &App, method: &str, path: &str, query: &[(String, String)], body: 
                             let tx = tx.clone();
                             let q2 = query_variant.clone();
                             std::thread::spawn(move || {
-                                let v = match pid {
-                                    "spotify" => provider::SpotifyProvider::new().search(&q2, fetch_limit),
-                                    "soundcloud" => provider::SoundCloudProvider::new().search_paged(&q2, fetch_limit, 0),
-                                    "archive" => provider::ArchiveProvider::new().search(&q2, fetch_limit),
-                                    "podcast" => provider::PodcastProvider::new().search(&q2, fetch_limit),
-                                    // Fast trait search (parallel mirrors + Innertube): the
-                                    // paged path's sequential page-walk + popularity merge
-                                    // often blew the 8s All-sources group deadline and
-                                    // silently dropped YouTube Music from the page.
-                                    _ => provider::YouTubeMusicProvider::new().search(&q2, fetch_limit.min(20)),
+                                let pkey = format!("{pid}|{}|{fetch_limit}", q2.to_lowercase());
+                                let v = if let Some(hit) = provider_search_cache_get(&pkey) { hit } else {
+                                    let v = match pid {
+                                        "spotify" => provider::SpotifyProvider::new().search(&q2, fetch_limit),
+                                        "soundcloud" => provider::SoundCloudProvider::new().search_paged(&q2, fetch_limit, 0),
+                                        "archive" => provider::ArchiveProvider::new().search(&q2, fetch_limit),
+                                        "podcast" => provider::PodcastProvider::new().search(&q2, fetch_limit),
+                                        // Fast trait search (parallel mirrors + Innertube): the
+                                        // paged path's sequential page-walk + popularity merge
+                                        // often blew the 8s All-sources group deadline and
+                                        // silently dropped YouTube Music from the page.
+                                        _ => provider::YouTubeMusicProvider::new().search(&q2, fetch_limit.min(20)),
+                                    };
+                                    if !v.is_empty() { provider_search_cache_put(pkey, v.clone()); }
+                                    v
                                 };
                                 let _ = tx.send((pid.to_string(), v));
                             });
@@ -2057,12 +2094,22 @@ fn route(app: &App, method: &str, path: &str, query: &[(String, String)], body: 
                 results = parallel_query_variants(&query_variants, 3, |q| local.search(&q, fetch_limit));
             } else if provider == "ytmusic" {
                 already_paged = true;
-                results = parallel_query_variants(&query_variants, 3, |q| provider::YouTubeMusicProvider::new().search_paged(&q, limit, offset));
+                results = parallel_query_variants(&query_variants, 3, |q| {
+                    let k = format!("ytmusic|{}|{limit}|{offset}", q.to_lowercase());
+                    cached_provider_search(&k, || provider::YouTubeMusicProvider::new().search_paged(&q, limit, offset))
+                });
             } else if provider == "soundcloud" {
                 already_paged = true;
-                results = parallel_query_variants(&query_variants, 3, |q| provider::SoundCloudProvider::new().search_paged(&q, limit, offset));
+                results = parallel_query_variants(&query_variants, 3, |q| {
+                    let k = format!("soundcloud|{}|{limit}|{offset}", q.to_lowercase());
+                    cached_provider_search(&k, || provider::SoundCloudProvider::new().search_paged(&q, limit, offset))
+                });
             } else if let Some(p) = app.registry.get(&provider) {
-                results = parallel_query_variants(&query_variants, 3, |q| p.search(&q, fetch_limit));
+                let pid = provider.clone();
+                results = parallel_query_variants(&query_variants, 3, |q| {
+                    let k = format!("{pid}|{}|{fetch_limit}", q.to_lowercase());
+                    cached_provider_search(&k, || p.search(&q, fetch_limit))
+                });
             }
             // Never cache an empty/partial page: a transient mirror outage would
             // otherwise stick for the full TTL and look like a permanent glitch.
@@ -2274,6 +2321,7 @@ fn route(app: &App, method: &str, path: &str, query: &[(String, String)], body: 
             // URLs, Archive candidates) WITHOUT recording a play, so SmartRank stays honest.
             let track = track_from_form(&f);
             let provider = track.provider.clone();
+            if f("fresh") == "1" || f("fresh") == "true" { provider::invalidate_stream_cache(&provider, &track.id); }
             let maxq = app.settings.lock().unwrap().max_quality || app.settings.lock().unwrap().premium;
             let stream_json = match app.registry.get(&provider) {
                 Some(p) => match p.resolve_stream(&track.id, maxq) {
@@ -2287,11 +2335,19 @@ fn route(app: &App, method: &str, path: &str, query: &[(String, String)], body: 
         ("POST", "/api/play") => {
             let track = track_from_form(&f);
             let provider = track.provider.clone();
-            // resolve stream honestly; only successful plays go into history/recents
+            // Resolve stream honestly; only successful plays go into history/recents.
+            // `fresh=1` (sent by the player after an HLS/stream error) drops any cached
+            // SoundCloud signed URL so a fresh, unexpired stream URL is issued; it is
+            // not treated as a new play event in SmartRank.
+            let fresh = f("fresh") == "1" || f("fresh") == "true";
+            if fresh { provider::invalidate_stream_cache(&provider, &track.id); }
             let maxq = app.settings.lock().unwrap().max_quality || app.settings.lock().unwrap().premium;
             let stream_json = match app.registry.get(&provider) {
                 Some(p) => match p.resolve_stream(&track.id, maxq) {
-                    Ok(st) => { append_history(&app.history_path, &track, Action::Play, account::now_unix()); format!("{{{},{},{},{},{}}}", json::kv("url", &st.url), json::kv("quality", st.quality.key()), json::kb("ad_free", st.ad_free), json::kb("cache_allowed", st.cache_allowed), json::kv("note", &st.note)) },
+                    Ok(st) => {
+                        if !fresh { append_history(&app.history_path, &track, Action::Play, account::now_unix()); }
+                        format!("{{{},{},{},{},{}}}", json::kv("url", &st.url), json::kv("quality", st.quality.key()), json::kb("ad_free", st.ad_free), json::kb("cache_allowed", st.cache_allowed), json::kv("note", &st.note))
+                    },
                     Err(e) => format!("{{\"error\":\"{}\"}}", json::esc(&e.to_string())),
                 },
                 None => "{\"error\":\"unknown provider\"}".to_string(),
@@ -3001,7 +3057,12 @@ fn track_from_form(f: &dyn Fn(&str) -> String) -> Track {
 /// Downloads always stream straight to disk (curl -o / fs::copy) so
 /// multi-hundred-MB episodes never sit in this process's RAM. Returns the file extension.
 fn fetch_stream_to_path(app: &App, provider: &str, id: &str, cache_allowed: bool, dest: &std::path::Path) -> Result<String, String> {
-    if !cache_allowed { return Err("not cacheable: source doesn't permit downloads/caching (honest; no ripping/piracy)".into()); }
+    // Creator-enabled SoundCloud downloads are the one path that does not use the
+    // cache flag: they go through SoundCloud's official download endpoint with the
+    // user's own SoundCloud sign-in, never by ripping the stream.
+    if provider != "soundcloud" && !cache_allowed {
+        return Err("This source doesn't offer an official download in Relax. Downloadable: your local files, demo tracks, Internet Archive (public domain / Creative Commons), podcast episodes, and SoundCloud tracks whose creator enabled downloads (with SoundCloud sign-in). YouTube Music and Spotify play through their official embeds and can't be downloaded.".into());
+    }
     match provider {
         "demo" => {
             let bytes = demo_wav_cached(id);
@@ -3024,8 +3085,18 @@ fn fetch_stream_to_path(app: &App, provider: &str, id: &str, cache_allowed: bool
             let ext = ["mp3", "ogg", "oga", "opus", "m4a", "aac", "flac", "wav"].iter().find(|e| lower.ends_with(&format!(".{e}"))).map(|e| (*e).to_string()).unwrap_or_else(|| "mp3".to_string());
             Ok(ext)
         }
-        "ytmusic" => Err("YouTube Music plays through YouTube's official embed and cannot be downloaded (no ripping).".to_string()),
-        _ => Err(format!("provider '{provider}' can't be downloaded here; only demo, local files you own, Internet Archive (PD/CC), and podcast episodes are supported; no ripping.")),
+        "soundcloud" => {
+            let (url, ext) = provider::sc_download_url(id)?;
+            crate::http::curl_download_follow(&url, &dest.to_string_lossy())
+                .map_err(|_| "SoundCloud's download link could not be fetched (it may have expired or the download limit was reached). Try again.".to_string())?;
+            let len = std::fs::metadata(dest).map(|m| m.len()).unwrap_or(0);
+            if len == 0 { let _ = std::fs::remove_file(dest); return Err("SoundCloud returned no file bytes for this download.".into()); }
+            Ok(ext)
+        }
+        "ytmusic" => Err("YouTube Music plays through YouTube's official embedded player, so Relax can't save a copy (no stream ripping).".to_string()),
+        "spotify" => Err("Spotify plays only through Spotify's official embedded player in Relax, so there is no stream to download.".to_string()),
+        "radio" => Err("Live radio can't be downloaded as a song.".to_string()),
+        _ => Err(format!("provider '{provider}' has no official download in Relax.")),
     }
 }
 
@@ -3161,7 +3232,7 @@ A: Relax itself shows ZERO ads and adds none. "No-Ad mode" (FREE right now) pref
 
 Q: Does it increase audio quality?
 A: It always picks the HIGHEST quality stream a source actually offers, never downgrades, avoids
-   re-encoding, and adds EQ + loudness normalization + max-quality + lossless/Hi-Res when available.
+   re-encoding, and adds EQ + balance + max-quality; plays lossless/Hi-Res when the source offers it.
    It cannot create quality that isn't in the source, and provider-side high quality needs YOUR
    provider Premium. NOT lossy->lossless upscaling.
 
@@ -3171,9 +3242,11 @@ A: Yes - cross-provider matching (ISRC + fuzzy title/artist) finds the same song
    Real providers need their official API + YOUR keys; we don't scrape or bypass paywalls.
 
 Q: Free download / cached songs?
-A: Local caching + offline for sources you're LICENSED to cache (owned/local/ad-free/your provider
-   Premium) is FREE. We do NOT rip copyrighted tracks or enable piracy. Provider offline still
-   depends on that provider's rules/Premium.
+A: Local caching + offline for sources you're LICENSED to cache (owned/local/ad-free/archive/podcasts) is FREE.
+   Downloadable tracks: your local files, demo tracks, Internet Archive items (public domain / CC), podcast
+   episodes, and SoundCloud originals whose creator enabled downloads (using your own SoundCloud sign-in;
+   if the creator turned them off, Relax says so). YouTube Music, Spotify and live radio play through their
+   official players/streams and can't be saved — no stream ripping, no DRM/paywall bypass, no piracy.
 
 Q: Reduced packet loss / network usage?
 A: We cache, offline-first, adaptive bitrate, dedup requests, and avoid re-downloading to cut
@@ -3210,8 +3283,8 @@ A: Provider-agnostic trait + scaffolds. Official APIs only + your credentials. A
    API is restricted. A built-in Demo + Local provider work offline now.
 
 Easy steps to start:
-1) Open Relax. 2) Choose Demo Library or add local music. 3) Search. 4) Play. 5) Like/skip to train
-   SmartRank. 6) (Optional) create a local account. 7) (Optional) connect a provider with your keys.
+1) Open Relax. 2) Choose All sources or add local music. 3) Search. 4) Play. 5) Like/skip to train
+   SmartRank. 6) (Optional) create a cloud account (username + password). 7) (Optional) connect a provider with your keys.
    8) Toggle No-Ad. 9) See Settings / Credits / FAQ / Donations / Premium.
 "#;
 
