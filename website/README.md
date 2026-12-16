@@ -40,6 +40,16 @@ Drag this folder onto <https://vercel.com/new> (or `npx vercel --prod`). No buil
 environment variables, no framework preset - it is plain static files. Keep the project on the
 free Hobby plan.
 
+## Deployment status (2026-12-16)
+
+- Source repo: `github.com/lalalalarobloxian/relax` - **private**.
+- Vercel import prepared: project name `relax-tm`, Root Directory `website`, framework `Other`.
+- **Blocked on Vercel identity verification**: Vercel asks for a 6-digit code emailed to
+  `ytaarav2k12@gmail.com` before creating the project (and before authorizing the CLI). Enter
+  that code at <https://vercel.com> and press **Deploy**, or run `vercel login` when you're back.
+- The site was QA'd locally in the browser: OS detection (Windows -> .exe), register / login /
+  logout, theme toggle, zero console errors.
+
 ## SEO checklist after deploy
 
 1. Replace `https://relax-tm.vercel.app/` in `index.html` (canonical, Open Graph, JSON-LD),
