@@ -1,2 +1,4 @@
-# Large install binaries are deployed with the site but not committed.
-/downloads/
+# OS clutter only. The install binaries in /downloads are committed on purpose:
+# Vercel deploys this site straight from git.
+.DS_Store
+Thumbs.db
