@@ -67,6 +67,30 @@ pub struct RankedTrack {
     pub source_pick: Option<String>, // chosen provider for cross-provider routing
 }
 
+/// The track that is playing right now. When present, recommendations are
+/// anchored to this seed: same artist / distinctive artist name / same genre
+/// family. This is what keeps autoplay from jumping from Vocaloid to 80s pop.
+#[derive(Clone, Debug, Default)]
+pub struct Seed {
+    pub artist: String,
+    pub genre: String,
+    pub title: String,
+}
+
+impl Seed {
+    pub fn new(artist: &str, genre: &str, title: &str) -> Self {
+        Self {
+            artist: artist.trim().to_string(),
+            genre: genre.trim().to_string(),
+            title: title.trim().to_string(),
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.artist.trim().is_empty() && self.genre.trim().is_empty()
+    }
+}
+
 struct TasteProfile {
     artist: HashMap<String, f64>,
     genre: HashMap<String, f64>,
@@ -92,7 +116,7 @@ pub fn recommend(
     auto_routing: bool,
     registry_search: &dyn Fn(&str, usize) -> Vec<Track>, // find same track on other providers
 ) -> Vec<RankedTrack> {
-    recommend_with_knowledge_and_quiz(candidates, history, now_unix, limit, weights, no_ad_only, auto_routing, registry_search, &HashMap::new(), &[], &[])
+    recommend_with_knowledge_and_quiz(candidates, history, now_unix, limit, weights, no_ad_only, auto_routing, registry_search, &HashMap::new(), &[], &[], None)
 }
 
 /// Like `recommend`, plus open-data genre knowledge (e.g. MusicBrainz tags per artist):
@@ -109,7 +133,7 @@ pub fn recommend_with_knowledge(
     registry_search: &dyn Fn(&str, usize) -> Vec<Track>,
     artist_genres: &HashMap<String, Vec<String>>,
 ) -> Vec<RankedTrack> {
-    recommend_with_knowledge_and_quiz(candidates, history, now_unix, limit, weights, no_ad_only, auto_routing, registry_search, artist_genres, &[], &[])
+    recommend_with_knowledge_and_quiz(candidates, history, now_unix, limit, weights, no_ad_only, auto_routing, registry_search, artist_genres, &[], &[], None)
 }
 
 /// Full form: knowledge genres plus the user's taste-quiz genre picks (strong priors
@@ -127,6 +151,7 @@ pub fn recommend_with_knowledge_and_quiz(
     artist_genres: &HashMap<String, Vec<String>>,
     quiz_genres: &[String],
     followed_artists: &[String],
+    seed: Option<&Seed>,
 ) -> Vec<RankedTrack> {
     let hour = ((now_unix.rem_euclid(86400)) / 3600) as i32;
     let mut profile = build_taste_profile(history, now_unix, weights.half_life_secs);
@@ -304,6 +329,22 @@ pub fn recommend_with_knowledge_and_quiz(
         score += popularity_bonus;
         if popularity_bonus > 0.75 { reasons.push("popular recording".into()); }
 
+        // Seed anchoring: while a track is playing, autoplay stays in the same
+        // artist / genre family instead of drifting to unrelated popular songs.
+        if let Some(seed) = seed {
+            let relevance = seed_relevance(&track, seed);
+            if relevance <= 0.0 {
+                score -= 14.0;
+            } else {
+                score += relevance * 5.0;
+                if relevance >= 0.85 && !seed.artist.trim().is_empty() {
+                    reasons.push(format!("because you're playing {}", seed.artist.trim()));
+                } else if relevance >= 0.5 && !seed.genre.trim().is_empty() {
+                    reasons.push(format!("same {} lane as the current song", seed.genre.trim()));
+                }
+            }
+        }
+
         if let Some(idx) = candidate_order.get(&key) {
             let fraction = if candidates.len() > 1 {
                 1.0 - (*idx as f64 / candidates.len() as f64)
@@ -339,6 +380,13 @@ pub fn recommend_with_knowledge_and_quiz(
 
     // base score sort
     scored.sort_by(|a, b| b.score.partial_cmp(&a.score).unwrap_or(std::cmp::Ordering::Equal));
+
+    // A seed is a hard relevance boundary for autoplay: unrelated catalog items
+    // are dropped entirely instead of being ranked lower and sneaking into the
+    // next-track slot.
+    if let Some(seed) = seed {
+        scored.retain(|r| seed_relevance(&r.track, seed) > 0.0);
+    }
 
     // Diversity re-rank. The opening slots are the most visible, so they use a
     // stricter one-per-artist rule when alternatives exist. Later slots relax to
@@ -472,6 +520,111 @@ fn merged_quality(a: &[crate::model::PlaybackQuality], b: &[crate::model::Playba
     for q in b { if !v.contains(q) { v.push(*q); } }
     v.sort();
     v
+}
+
+fn generic_token(word: &str) -> bool {
+    matches!(word,
+        "the" | "and" | "with" | "feat" | "ft" | "music" | "official" | "artist" | "artists"
+        | "band" | "dj" | "prod" | "remix" | "cover" | "live" | "radio" | "records" | "label"
+        | "topic" | "vevo" | "audio" | "video" | "channel" | "unknown" | "various" | "tv"
+        | "from" | "this" | "that" | "song" | "songs" | "new" | "full" | "best" | "top"
+    )
+}
+
+/// Meaningful words in an artist name, e.g. `Hatsune Miku` -> `["hatsune", "miku"]`.
+pub fn distinctive_tokens(text: &str) -> Vec<String> {
+    norm(text)
+        .split_whitespace()
+        .filter(|word| word.chars().count() >= 3 && !generic_token(word))
+        .map(|word| word.to_string())
+        .collect()
+}
+
+fn artist_words(text: &str) -> Vec<String> {
+    norm(text)
+        .split_whitespace()
+        .filter(|word| !generic_token(word))
+        .map(|word| word.to_string())
+        .collect()
+}
+
+fn token_subset(a: &[String], b: &[String]) -> bool {
+    !a.is_empty() && a.iter().all(|token| b.iter().any(|other| other == token))
+}
+
+/// True when two artist credits refer to the same act, allowing a short alias
+/// (`Miku` <-> `Hatsune Miku`) and featured/uploader suffixes, but NOT a single
+/// shared first name (`Rick Astley` must not match `Rick Ross` or `MC Rick`).
+pub fn artist_tokens_match(a: &str, b: &str) -> bool {
+    let ta = artist_words(a);
+    let tb = artist_words(b);
+    if ta.is_empty() || tb.is_empty() { return false; }
+    if (ta.len() == 1 && tb.iter().any(|token| token == &ta[0]))
+        || (tb.len() == 1 && ta.iter().any(|token| token == &tb[0])) {
+        return true;
+    }
+    token_subset(&ta, &tb) || token_subset(&tb, &ta)
+}
+
+/// How strongly a candidate belongs to the currently-playing seed.
+/// 0.0 means "not the same artist/genre family" and is used as a hard filter
+/// for autoplay. 1.0 is an exact artist match.
+pub fn seed_relevance(track: &Track, seed: &Seed) -> f64 {
+    if seed.is_empty() { return 1.0; }
+
+    let seed_artist_norm = norm(&seed.artist);
+    let candidate_artist_norm = norm(&track.artist);
+    let mut artist_or_title = false;
+    let mut best: f64 = 0.0;
+
+    if !seed_artist_norm.is_empty() {
+        if candidate_artist_norm == seed_artist_norm { return 1.0; }
+        if candidate_artist_norm.starts_with(&format!("{seed_artist_norm} "))
+            || (candidate_artist_norm.len() >= 4 && seed_artist_norm.starts_with(&format!("{candidate_artist_norm} "))) {
+            return 0.98;
+        }
+        if similarity(&track.artist, &seed.artist) >= 0.82 { return 0.95; }
+        if artist_tokens_match(&track.artist, &seed.artist) { return 0.93; }
+
+        // A title mention counts only when it names the whole act ("... feat.
+        // Hatsune Miku") or the act's only word is an alias. A bare shared
+        // first name inside an unrelated title is not relevance.
+        let seed_words = artist_words(&seed.artist);
+        let title_norm = format!(" {} ", norm(&track.title));
+        let title_mentions_artist = if seed_words.len() == 1 {
+            title_has_word(&title_norm, &seed_words[0])
+        } else if seed_words.len() > 1 && !seed_artist_norm.is_empty() {
+            title_norm.contains(&format!(" {} ", seed_artist_norm))
+        } else {
+            false
+        };
+        if title_mentions_artist {
+            artist_or_title = true;
+            best = best.max(0.75);
+        }
+    }
+
+    let seed_genre = seed.genre.trim().to_lowercase();
+    let candidate_genre = track.genre.trim().to_lowercase();
+    let seed_cluster = genre_cluster(&seed.genre);
+    let candidate_cluster = genre_cluster(&track.genre);
+
+    if !seed_genre.is_empty() && !candidate_genre.is_empty()
+        && (candidate_genre.contains(&seed_genre) || seed_genre.contains(&candidate_genre)) {
+        best = best.max(0.72);
+    }
+    if !seed_cluster.is_empty() && !candidate_cluster.is_empty() {
+        if seed_cluster == candidate_cluster { best = best.max(0.80); }
+        else if clusters_related(seed_cluster, candidate_cluster) { best = best.max(0.45); }
+    }
+
+    if !seed_artist_norm.is_empty() && !artist_or_title {
+        // A named artist seed is a strict identity lane. Genre tags are often
+        // missing or wrong (Vocaloid uploads routinely get tagged "Pop"), so a
+        // genre match alone must never admit an unrelated artist into autoplay.
+        return 0.0;
+    }
+    best
 }
 
 /// Coarse genre families for related-genre affinity (provider genre strings are messy:
@@ -864,7 +1017,7 @@ mod tests {
             track("other", "Other Song", "Stranger", "Pop", "ytmusic", true, PlaybackQuality::Lossy320),
             track("fav", "Followed Song", "Followed", "Pop", "ytmusic", true, PlaybackQuality::Lossy320),
         ];
-        let res = recommend_with_knowledge_and_quiz(&cat, &[], 1_000_000, 2, &Weights::default(), false, false, &|_, _| Vec::new(), &HashMap::new(), &[], &["Followed".to_string()]);
+        let res = recommend_with_knowledge_and_quiz(&cat, &[], 1_000_000, 2, &Weights::default(), false, false, &|_, _| Vec::new(), &HashMap::new(), &[], &["Followed".to_string()], None);
         assert_eq!(res[0].track.id, "fav");
         assert!(res[0].reasons.iter().any(|r| r.contains("Followed")));
     }
@@ -877,5 +1030,38 @@ mod tests {
         let m = match_across_providers("Song", "X", "USRC12345678", &pool, false);
         assert!(!m.is_empty());
         assert_eq!(m[0].id, "a");
+    }
+
+    #[test]
+    fn seed_keeps_autoplay_in_artist_and_genre_lane() {
+        let miku = track("m1", "World is Mine", "Hatsune Miku", "Vocaloid", "ytmusic", true, PlaybackQuality::Lossy320);
+        let miku2 = track("m2", "Melt", "Hatsune Miku", "Vocaloid", "soundcloud", true, PlaybackQuality::Lossy320);
+        let rick = track("r1", "Never Gonna Give You Up", "Rick Astley", "Pop", "ytmusic", true, PlaybackQuality::Lossy320);
+        let cat = vec![miku.clone(), miku2, rick];
+        let seed = Seed::new("Hatsune Miku", "Vocaloid", "World is Mine");
+        let res = recommend_with_knowledge_and_quiz(&cat, &[], 1_000_000, 5, &Weights::default(), false, false, &|_, _| Vec::new(), &HashMap::new(), &[], &[], Some(&seed));
+        assert!(!res.is_empty());
+        assert!(res.iter().all(|r| r.track.id != "r1"), "unrelated pop must be filtered out");
+        assert!(res.iter().any(|r| r.track.id == "m2"));
+    }
+
+    #[test]
+    fn seed_accepts_short_artist_alias_and_rejects_pop_catchall() {
+        let alias = track("m3", "Miku", "Miku", "Vocaloid", "soundcloud", true, PlaybackQuality::Lossy320);
+        let other_pop = track("p1", "Some Pop", "Someone Else", "Pop", "ytmusic", true, PlaybackQuality::Lossy320);
+        let seed = Seed::new("Hatsune Miku", "", "World is Mine");
+        assert!(seed_relevance(&alias, &seed) > 0.0);
+        assert_eq!(seed_relevance(&other_pop, &seed), 0.0);
+        // A shared first name is not the same artist.
+        let rick_ross = track("r2", "Hustlin'", "Rick Ross", "Hip-Hop", "ytmusic", true, PlaybackQuality::Lossy320);
+        let mc_rick = track("r3", "DONOS DA AREA", "MC Rick", "Brazilian", "ytmusic", true, PlaybackQuality::Lossy320);
+        let rick = Seed::new("Rick Astley", "Pop", "Never Gonna Give You Up");
+        assert_eq!(seed_relevance(&rick_ross, &rick), 0.0);
+        assert_eq!(seed_relevance(&mc_rick, &rick), 0.0);
+        let rick_track = track("r4", "Together Forever", "Rick Astley", "Pop", "ytmusic", true, PlaybackQuality::Lossy320);
+        assert!(seed_relevance(&rick_track, &rick) > 0.9);
+        // A title that only mentions a single shared word is not a feature credit.
+        let title_only = track("r5", "Rick", "Some Band", "Pop", "ytmusic", true, PlaybackQuality::Lossy320);
+        assert_eq!(seed_relevance(&title_only, &rick), 0.0);
     }
 }

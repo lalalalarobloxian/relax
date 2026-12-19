@@ -1604,39 +1604,62 @@ impl RecommendQuery {
 
 /// A structured candidate plan, rather than loose search strings. Keeping the
 /// intended artist/genre lets us reject provider results that drifted off-topic.
-fn recommend_query_plan(history: &[HistoryEntry], quiz_genres: &[String], followed_artists: &[String]) -> Vec<RecommendQuery> {
-    let artists = top_history_values(history, true, 4);
-    let genres = top_history_values(history, false, 2);
+fn recommend_query_plan(history: &[HistoryEntry], quiz_genres: &[String], followed_artists: &[String], seed: Option<&smartrank::Seed>) -> Vec<RecommendQuery> {
     let mut queries: Vec<RecommendQuery> = Vec::new();
 
-    if let Some(last) = history.iter().rev().find(|h| matches!(h.action, Action::Play | Action::Complete | Action::Like | Action::Queue)) {
-        let artist = last.track.artist.trim().to_string();
-        if !artist.is_empty() { queries.push(RecommendQuery::artist_query(&artist)); }
-    }
-    for artist in followed_artists.iter().take(4) {
-        if !artist.trim().is_empty() { queries.push(RecommendQuery::artist_query(artist)); }
-    }
-    for artist in &artists {
-        queries.push(RecommendQuery::artist_query(artist));
-    }
-    if let (Some(artist), Some(genre)) = (artists.first(), genres.first()) {
-        queries.push(RecommendQuery::artist_genre_query(artist, genre));
-    }
-    for genre in &genres {
-        queries.push(RecommendQuery::genre_query(genre));
-    }
-    for genre in quiz_genres.iter().take(3) {
-        if !genre.trim().is_empty() { queries.push(RecommendQuery::genre_query(genre)); }
-    }
-    if queries.is_empty() {
-        queries = vec![
-            RecommendQuery::genre_query("pop"),
-            RecommendQuery::genre_query("lofi hip hop"),
-            RecommendQuery::genre_query("classic rock"),
-            RecommendQuery::genre_query("jazz"),
-        ];
+    if let Some(seed) = seed.filter(|s| !s.is_empty()) {
+        // Autoplay/next-track: stay anchored to the song that is playing now.
+        // Artist aliases (e.g. "Miku" for "Hatsune Miku") widen the net without
+        // leaving the artist's lane, and no unrelated genre/popularity queries
+        // are mixed in.
+        if !seed.artist.trim().is_empty() {
+            queries.push(RecommendQuery::artist_query(&seed.artist));
+            if !seed.genre.trim().is_empty() {
+                queries.push(RecommendQuery::artist_genre_query(&seed.artist, &seed.genre));
+            }
+            for token in smartrank::distinctive_tokens(&seed.artist).into_iter().take(2) {
+                if token.chars().count() >= 4
+                    && !queries.iter().any(|q| q.text.eq_ignore_ascii_case(&token)) {
+                    queries.push(RecommendQuery::artist_query(&token));
+                }
+            }
+        } else if !seed.genre.trim().is_empty() {
+            queries.push(RecommendQuery::genre_query(&seed.genre));
+        }
+    } else {
+        let artists = top_history_values(history, true, 4);
+        let genres = top_history_values(history, false, 2);
+
+        if let Some(last) = history.iter().rev().find(|h| matches!(h.action, Action::Play | Action::Complete | Action::Like | Action::Queue)) {
+            let artist = last.track.artist.trim().to_string();
+            if !artist.is_empty() { queries.push(RecommendQuery::artist_query(&artist)); }
+        }
+        for artist in followed_artists.iter().take(4) {
+            if !artist.trim().is_empty() { queries.push(RecommendQuery::artist_query(artist)); }
+        }
+        for artist in &artists {
+            queries.push(RecommendQuery::artist_query(artist));
+        }
+        if let (Some(artist), Some(genre)) = (artists.first(), genres.first()) {
+            queries.push(RecommendQuery::artist_genre_query(artist, genre));
+        }
+        for genre in &genres {
+            queries.push(RecommendQuery::genre_query(genre));
+        }
+        for genre in quiz_genres.iter().take(3) {
+            if !genre.trim().is_empty() { queries.push(RecommendQuery::genre_query(genre)); }
+        }
+        if queries.is_empty() {
+            queries = vec![
+                RecommendQuery::genre_query("pop"),
+                RecommendQuery::genre_query("lofi hip hop"),
+                RecommendQuery::genre_query("classic rock"),
+                RecommendQuery::genre_query("jazz"),
+            ];
+        }
     }
 
+    let cap = if seed.filter(|s| !s.is_empty()).is_some() { 6 } else { 8 };
     let mut unique: Vec<RecommendQuery> = Vec::new();
     let mut seen: Vec<String> = Vec::new();
     for query in queries {
@@ -1644,7 +1667,7 @@ fn recommend_query_plan(history: &[HistoryEntry], quiz_genres: &[String], follow
         if key.len() < 2 || seen.contains(&key) { continue; }
         seen.push(key);
         unique.push(query);
-        if unique.len() >= 8 { break; }
+        if unique.len() >= cap { break; }
     }
     unique
 }
@@ -1665,6 +1688,11 @@ fn recommend_artist_matches(track: &Track, wanted_artist: &str) -> bool {
         return true;
     }
     if crate::model::similarity(&track.artist, wanted_artist) >= 0.72 { return true; }
+    // Distinctive shared words: "Miku" should match "Hatsune Miku", and
+    // "Hatsune" should too. Generic words ("the", "official", "music") are
+    // excluded, and multi-word names must fully contain one another so
+    // "Rick Astley" cannot match "Rick Ross" or "MC Rick".
+    if crate::smartrank::artist_tokens_match(&track.artist, wanted_artist) { return true; }
     // Some Archive/YouTube releases use a generic artist credit and put the real
     // artist in the title. SoundCloud uploaders do this too routinely, so do not
     // use the title fallback there: it admits covers, remixes, and mashups whose
@@ -1696,12 +1724,15 @@ fn recommend_candidate_matches(track: &Track, query: &RecommendQuery) -> bool {
     }
     if !query.genre.is_empty() {
         if recommend_genre_matches(track, &query.genre) { return true; }
-        // Providers often omit genre metadata. For a genre-only discovery search,
-        // a recognized YouTube/Archive result is reasonable; obscure
-        // metadata-free uploads are left to ordinary provider search.
-        return track.genre.trim().is_empty()
-            && matches!(track.provider.as_str(), "ytmusic" | "archive")
-            && track.popularity > 0;
+        // YouTube Music catalog entries carry no genre tag. A genre-query
+        // search there returns real songs, so accept normal-length song entries
+        // (mixes/ambience/podcasts are hours long and stay out). Archive
+        // metadata-free items are too noisy for autoplay (podcasts, streams).
+        return query.artist.is_empty()
+            && track.provider == "ytmusic"
+            && track.genre.trim().is_empty()
+            && track.duration_ms >= 45_000
+            && track.duration_ms <= 12 * 60_000;
     }
     true
 }
@@ -1731,7 +1762,7 @@ fn mb_genres_for_artist(artist: &str) -> Vec<String> {
     let url = format!("https://musicbrainz.org/ws/2/artist/?query=artist:{}&fmt=json&limit=1", crate::http::url_encode(artist));
     let headers = vec![("User-Agent".to_string(), "Relax/0.1.4 (local music player; genre lookup)".to_string()), ("Accept".to_string(), "application/json".to_string())];
     let mut genres: Vec<String> = Vec::new();
-    if let Ok(resp) = crate::http::curl_get_with_timeout(&url, &headers, 5) {
+    if let Ok(resp) = crate::http::curl_get_with_timeout(&url, &headers, 3) {
         for marker in ["\"genres\":[", "\"tags\":["] {
             if let Some(start) = resp.find(marker) {
                 let seg = &resp[start..(start + 1500).min(resp.len())];
@@ -1768,7 +1799,7 @@ fn musicbrainz_genres_for_artists(artists: &[String]) -> std::collections::HashM
     let mut out: std::collections::HashMap<String, Vec<String>> = std::collections::HashMap::new();
     if artists.is_empty() { return out; }
     let (tx, rx) = std::sync::mpsc::channel::<(String, Vec<String>)>();
-    for artist in artists.iter().take(4) {
+    for artist in artists.iter().take(3) {
         let tx = tx.clone();
         let a = artist.clone();
         std::thread::spawn(move || {
@@ -1777,7 +1808,7 @@ fn musicbrainz_genres_for_artists(artists: &[String]) -> std::collections::HashM
         });
     }
     drop(tx);
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(4);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_millis(2500);
     loop {
         let remain = deadline.saturating_duration_since(std::time::Instant::now());
         if remain.is_zero() { break; }
@@ -2142,6 +2173,30 @@ fn route(app: &App, method: &str, path: &str, query: &[(String, String)], body: 
             // Bounded recent taste window: affinity decays with age anyway, and
             // this keeps recommend-path memory flat for very long histories.
             let history = load_history_recent(&app.history_path, 8000);
+            // Explicit seed = the track that is playing right now. Autoplay sends
+            // this so next-track selection can stay in the same artist/genre lane
+            // instead of ranking the whole catalog.
+            let mut seed = smartrank::Seed::new(
+                &q("seed_artist").unwrap_or_default(),
+                &q("seed_genre").unwrap_or_default(),
+                &q("seed_title").unwrap_or_default(),
+            );
+            // Placeholder credits ("Unknown", "YouTube Music", "Various Artists")
+            // and the provider catch-all genre "Music" are not an identity.
+            {
+                let artist_norm = model::norm(&seed.artist);
+                if matches!(artist_norm.as_str(),
+                    "" | "unknown" | "unknown artist" | "various artists" | "youtube music"
+                    | "youtube" | "playlist" | "live radio" | "topic" | "auto generated by youtube") {
+                    seed.artist.clear();
+                }
+                let genre_norm = seed.genre.trim().to_lowercase();
+                if matches!(genre_norm.as_str(), "" | "music" | "unknown") {
+                    seed.genre.clear();
+                }
+            }
+            let has_seed = !seed.is_empty();
+            let seed_ref = if has_seed { Some(&seed) } else { None };
             // No generic empty-query pool: it added arbitrary catalog items that
             // looked personalized only because the ranker invented a reason.
             let mut candidates: Vec<Track> = Vec::new();
@@ -2165,13 +2220,15 @@ fn route(app: &App, method: &str, path: &str, query: &[(String, String)], body: 
             // across Archive/SoundCloud/YouTube Music/Local IN PARALLEL (deadline-capped),
             // instead of ranking a generic empty-query pool that felt random.
             // MusicBrainz genre knowledge runs CONCURRENTLY with candidate fetching.
-            let mb_handle = {
+            let mb_handle = if has_seed {
+                None
+            } else {
                 let arts = top_history_values(&history, true, 4);
-                std::thread::spawn(move || musicbrainz_genres_for_artists(&arts))
+                Some(std::thread::spawn(move || musicbrainz_genres_for_artists(&arts)))
             };
             {
                 let followed_artists = load_follows(&app);
-                let queries = recommend_query_plan(&history, &quiz_genres, &followed_artists);
+                let queries = recommend_query_plan(&history, &quiz_genres, &followed_artists, seed_ref);
                 let local_dir = { let s = app.settings.lock().unwrap(); if s.local_music_dir.trim().is_empty() { std::env::var("RELAX_MUSIC").unwrap_or_else(|_| "music".into()) } else { s.local_music_dir.clone() } };
                 let local_provider = provider::LocalProvider::new(&local_dir);
                 for query in &queries {
@@ -2183,28 +2240,41 @@ fn route(app: &App, method: &str, path: &str, query: &[(String, String)], body: 
                 }
 
                 let query_key: Vec<String> = queries.iter().map(|query| query.text.clone()).collect();
-                let cand_key = format!("v2|{}|{}", query_key.join("|"), local_dir);
+                let seed_key = format!("{}|{}", seed.artist.to_lowercase(), seed.genre.to_lowercase());
+                let cand_key = format!("v4|{}|{}|{}", seed_key, query_key.join("|"), local_dir);
                 if let Some(mut hit) = recommend_candidates_cache_get(&cand_key) {
                     candidates.append(&mut hit);
                 } else {
                     // Slot results by query/provider so thread completion order does
-                    // not make the same feed jump around between loads.
-                    let mut jobs: Vec<(usize, String, usize)> = Vec::new();
+                    // not make the same feed jump around between loads. Fast providers
+                    // are queued before Archive so a slow Archive request can never
+                    // occupy all workers while next-track waits.
+                    let mut fast_jobs: Vec<(usize, String)> = Vec::new();
+                    let mut archive_jobs: Vec<(usize, String)> = Vec::new();
                     for (query_idx, query) in queries.iter().enumerate() {
-                        // SoundCloud is valuable for a named artist, but generic
-                        // genre searches there are dominated by DJ mixes and sets.
-                        let provider_ids: &[&str] = if query.artist.is_empty() {
+                        // Seed-anchored autoplay only asks fast providers that carry
+                        // artist/track metadata. Archive (often 4s+) is reserved for
+                        // discovery when there is no playing seed.
+                        let provider_ids: &[&str] = if has_seed {
+                            &["ytmusic", "soundcloud"]
+                        } else if query.artist.is_empty() {
                             &["ytmusic", "archive"]
                         } else {
                             &["ytmusic", "soundcloud", "archive"]
                         };
                         for pid in provider_ids {
-                            jobs.push((query_idx, pid.to_string(), jobs.len()));
+                            let entry = (query_idx, pid.to_string());
+                            if *pid == "archive" { archive_jobs.push(entry); } else { fast_jobs.push(entry); }
                         }
                     }
+                    let jobs: Vec<(usize, String, usize)> = fast_jobs.into_iter().chain(archive_jobs)
+                        .enumerate().map(|(slot, (qidx, pid))| (qidx, pid, slot)).collect();
+                    let archive_mask: Vec<bool> = jobs.iter().map(|(_, pid, _)| pid == "archive").collect();
+                    let mut answered = vec![false; jobs.len()];
+                    let mut fast_hit = false;
                     let mut grouped: Vec<Vec<Track>> = vec![Vec::new(); jobs.len()];
                     let (tx, rx) = std::sync::mpsc::channel::<(usize, Vec<Track>)>();
-                    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(6);
+                    let deadline = std::time::Instant::now() + std::time::Duration::from_millis(3500);
                     {
                         // Bounded worker pool: at most 8 provider searches (and
                         // therefore ~8 curl children) run at once, instead of one
@@ -2249,6 +2319,19 @@ fn route(app: &App, method: &str, path: &str, query: &[(String, String)], body: 
                         match rx.recv_timeout(remain) {
                             Ok((slot, tracks)) => {
                                 if let Some(bucket) = grouped.get_mut(slot) { *bucket = tracks; }
+                                if let Some(seen) = answered.get_mut(slot) { *seen = true; }
+                                let fast = slot < archive_mask.len() && !archive_mask[slot];
+                                if fast && !grouped.get(slot).map(|v| v.is_empty()).unwrap_or(true) {
+                                    fast_hit = true;
+                                }
+                                // Return as soon as every non-Archive provider has
+                                // answered with at least one usable result. Archive
+                                // workers finish in the background; they must not
+                                // add seconds to next-track responsiveness.
+                                if fast_hit && archive_mask.iter().enumerate()
+                                    .all(|(i, is_archive)| *is_archive || answered.get(i).copied().unwrap_or(false)) {
+                                    break;
+                                }
                             }
                             Err(_) => break,
                         }
@@ -2270,13 +2353,17 @@ fn route(app: &App, method: &str, path: &str, query: &[(String, String)], body: 
 
             // Open-data genre knowledge (MusicBrainz) for your top artists, fetched concurrently above.
             candidates.retain(|t| t.provider != "demo"); // no bundled demo songs in recommendations
-            let mb_genres = mb_handle.join().unwrap_or_default();
+            // Hard seed boundary: an unrelated popular song cannot leak into autoplay.
+            if let Some(s) = seed_ref {
+                candidates.retain(|t| smartrank::seed_relevance(t, s) > 0.0);
+            }
+            let mb_genres = mb_handle.map(|h| h.join().unwrap_or_default()).unwrap_or_default();
 
             let registry_ref = &app.registry;
             let search_fn = |term: &str, n: usize| -> Vec<Track> { registry_ref.search_all(term, n) };
 
             let followed_artists = load_follows(&app);
-            let ranked = smartrank::recommend_with_knowledge_and_quiz(&candidates, &history, account::now_unix(), limit + offset, &weights, no_ad_only, false, &search_fn, &mb_genres, &quiz_genres, &followed_artists);
+            let ranked = smartrank::recommend_with_knowledge_and_quiz(&candidates, &history, account::now_unix(), limit + offset, &weights, no_ad_only, false, &search_fn, &mb_genres, &quiz_genres, &followed_artists, seed_ref);
             let out: Vec<String> = ranked.iter().skip(offset).take(limit).map(|r| {
                 let reasons: Vec<String> = r.reasons.iter().map(|x| format!("\"{}\"", json::esc(x))).collect();
                 format!("{{\"track\":{},\"score\":{:.4},\"reasons\":[{}],\"source_pick\":\"{}\"}}",

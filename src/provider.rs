@@ -1358,7 +1358,7 @@ fn parse_yt_results(resp: &str, limit: usize) -> Vec<Track> {
             title,
             artist,
             album: "YouTube Music".into(),
-            genre: "Music".into(),
+            genre: String::new(),
             duration_ms: 0,
             isrc: String::new(),
             provider: "ytmusic".into(),
@@ -1402,7 +1402,7 @@ fn parse_piped_results(resp: &str, limit: usize) -> Vec<Track> {
             title,
             artist,
             album: "YouTube Music".into(),
-            genre: "Music".into(),
+            genre: String::new(),
             duration_ms: duration * 1000,
             isrc: String::new(),
             provider: "ytmusic".into(),
@@ -1518,13 +1518,23 @@ fn parse_innertube_results(resp: &str, limit: usize) -> Vec<Track> {
                 album = t.to_string();
             }
         }
-        if artist.is_empty() { artist = "YouTube Music".into(); }
+        let artist_lower = artist.trim().to_lowercase();
+        let title_lower = title.trim().to_lowercase();
+        // WEB_REMIX search responses include playlist/album shelves and UI
+        // placeholders alongside songs. They are not playable tracks and used
+        // to fill recommendations with junk such as "Like this song".
+        if artist_lower.is_empty()
+            || duration_ms == 0
+            || matches!(artist_lower.as_str(), "youtube music" | "youtube" | "playlist" | "album")
+            || matches!(title_lower.as_str(), "like this song" | "save this for later") {
+            continue;
+        }
         out.push(Track {
             id: vid.clone(),
             title,
             artist,
             album: if album.is_empty() { "YouTube Music".into() } else { album },
-            genre: "Music".into(),
+            genre: String::new(),
             duration_ms,
             isrc: String::new(),
             provider: "ytmusic".into(),
