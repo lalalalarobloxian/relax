@@ -21,6 +21,8 @@ pub struct Settings {
     pub supabase_url: String,      // derived from supabase_id (kept for compat): https://<id>.supabase.co
     pub supabase_anon_key: String, // owner-only: from RELAX_SUPABASE_ANON_KEY env (or legacy settings file); never shown in UI
     pub github_repo: String,       // owner/repo for GitHub-release self-update checks (Settings → Updates)
+    pub discord_rpc: bool,         // publish Now Playing to the local Discord desktop app (opt-in)
+    pub discord_client_id: String, // Discord application Client ID (owner's app, or env RELAX_DISCORD_CLIENT_ID)
 }
 
 impl Default for Settings {
@@ -42,6 +44,8 @@ impl Default for Settings {
             supabase_url: String::new(),
             supabase_anon_key: String::new(),
             github_repo: String::new(),
+            discord_rpc: false,
+            discord_client_id: String::new(),
         }
     }
 }
@@ -67,10 +71,11 @@ impl Settings {
     fn to_lines(&self) -> String {
         let w = &self.weights;
         format!(
-            "theme={}\nmax_quality={}\nno_ad_mode={}\nauto_routing={}\ncache_enabled={}\nreduced_data={}\nnetwork_mode={}\npreferred_quality={}\nonboarding_done={}\npremium={}\nlocal_music_dir={}\nsupabase_id={}\nsupabase_url={}\nsupabase_anon_key={}\ngithub_repo={}\nw_recency={}\nw_frequency={}\nw_like={}\nw_skip={}\nw_artist_affinity={}\nw_genre_affinity={}\nw_time_of_day={}\nw_session_momentum={}\nw_no_ad_bonus={}\nw_quality_bonus={}\nw_diversity_penalty={}\nw_max_per_artist_window={}\nw_half_life_secs={}\n",
+            "theme={}\nmax_quality={}\nno_ad_mode={}\nauto_routing={}\ncache_enabled={}\nreduced_data={}\nnetwork_mode={}\npreferred_quality={}\nonboarding_done={}\npremium={}\nlocal_music_dir={}\nsupabase_id={}\nsupabase_url={}\nsupabase_anon_key={}\ngithub_repo={}\ndiscord_rpc={}\ndiscord_client_id={}\nw_recency={}\nw_frequency={}\nw_like={}\nw_skip={}\nw_artist_affinity={}\nw_genre_affinity={}\nw_time_of_day={}\nw_session_momentum={}\nw_no_ad_bonus={}\nw_quality_bonus={}\nw_diversity_penalty={}\nw_max_per_artist_window={}\nw_half_life_secs={}\n",
             self.theme, self.max_quality, self.no_ad_mode, self.auto_routing, self.cache_enabled, self.reduced_data,
             self.network_mode, self.preferred_quality, self.onboarding_done, self.premium, self.local_music_dir,
             self.supabase_id, self.supabase_url, self.supabase_anon_key, self.github_repo,
+            self.discord_rpc, self.discord_client_id,
             w.recency, w.frequency, w.like, w.skip, w.artist_affinity, w.genre_affinity, w.time_of_day, w.session_momentum,
             w.no_ad_bonus, w.quality_bonus, w.diversity_penalty, w.max_per_artist_window, w.half_life_secs,
         )
@@ -95,6 +100,8 @@ impl Settings {
             "supabase_url" => self.supabase_url = v.into(),
             "supabase_anon_key" => self.supabase_anon_key = v.into(),
             "github_repo" => self.github_repo = v.into(),
+            "discord_rpc" => self.discord_rpc = b(v),
+            "discord_client_id" => self.discord_client_id = v.trim().into(),
             "w_recency" => self.weights.recency = f(v),
             "w_frequency" => self.weights.frequency = f(v),
             "w_like" => self.weights.like = f(v),
@@ -115,8 +122,9 @@ impl Settings {
     pub fn to_json(&self) -> String {
         let w = &self.weights;
         let num = |k: &str, v: f64| format!("\"{k}\":{v}");
+        let discord_id = std::env::var("RELAX_DISCORD_CLIENT_ID").ok().filter(|v| !v.trim().is_empty()).unwrap_or_else(|| self.discord_client_id.clone());
         format!(
-            "{{{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},\"weights\":{{{},{},{},{},{},{},{},{},{},{},{},{},{}}}}}",
+            "{{{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},\"weights\":{{{},{},{},{},{},{},{},{},{},{},{},{},{}}}}}",
             crate::json::kv("theme", &self.theme),
             crate::json::kb("max_quality", self.max_quality),
             crate::json::kb("no_ad_mode", self.no_ad_mode),
@@ -132,6 +140,11 @@ impl Settings {
             crate::json::kv("supabase_id", &self.supabase_id),
             crate::json::kv("supabase_url", &self.supabase_url),
             crate::json::kv("supabase_anon_key", &self.supabase_anon_key),
+            crate::json::kv("github_repo", &self.github_repo),
+            crate::json::kb("discord_rpc", self.discord_rpc),
+            crate::json::kv("discord_client_id", &discord_id),
+            crate::json::kb("discord_env_client_id", std::env::var("RELAX_DISCORD_CLIENT_ID").map(|v| !v.trim().is_empty()).unwrap_or(false)),
+            crate::json::kv("share_base", &crate::share::share_base()),
             num("recency", w.recency), num("frequency", w.frequency), num("like", w.like), num("skip", w.skip),
             num("artist_affinity", w.artist_affinity), num("genre_affinity", w.genre_affinity),
             num("time_of_day", w.time_of_day), num("session_momentum", w.session_momentum),

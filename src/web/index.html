@@ -234,6 +234,13 @@
           <div id="connections" class="list"></div>
         </div>
 
+        <div class="card" id="discordCard"><h3><span data-icon="discord"></span> Discord Rich Presence <span class="tag free">Free</span></h3>
+          <p class="muted small">Show what you’re listening to in Discord: song, artist, live progress, and an <b>Open song</b> button. Relax talks only to the Discord desktop app on this PC (no Discord login, no password). You need a free Discord application <b>Client ID</b> — create one at the Discord Developer Portal (New Application), copy its Application ID, and paste it here.</p>
+          <label class="row"><input type="checkbox" id="s_discord_rpc"> Show my Relax playback on Discord</label>
+          <div class="row" style="flex-wrap:wrap"><input type="text" id="s_discord_client_id" placeholder="Discord application Client ID" style="max-width:300px" autocomplete="off" spellcheck="false"><button class="ghost" onclick="testDiscord()">Save &amp; test</button></div>
+          <div id="discordStatus" class="muted small" role="status" aria-live="polite">Off</div>
+        </div>
+
         <div class="card"><h3>Local music</h3>
           <label>Folder <input type="text" id="s_local_music_dir" placeholder="music"></label>
           <p class="muted small">Folder on this device scanned for your own audio files (mp3, m4a, flac, wav, ogg, opus).</p>
@@ -300,10 +307,10 @@
 
       <div class="settings-pane" data-pane="about" hidden>
         <div class="card"><h3>Updates (GitHub)</h3>
-          <p class="muted small">Relax checks GitHub releases once every time the app starts — if a newer version exists it downloads, installs, and restarts itself automatically. You can also check right now with the button. Enter your repo once (`owner/repo` or the full GitHub URL; saved on this device by the server) and publish a Release with <b>Relax-Setup.exe</b> attached. Current version: <b id="appVersion">0.1.4</b>.</p>
+          <p class="muted small">Relax checks GitHub releases once when the app starts and tells you when a newer version exists. Nothing installs by itself: press <b>Install update</b> (Windows) and the downloaded installer opens visibly so you can confirm it. Current version: <b id="appVersion">0.1.4</b>.</p>
           <div class="row" style="flex-wrap:wrap"><input type="text" id="ghRepo" placeholder="owner/repo (e.g. yourname/relax)" style="max-width:300px"><button class="ghost" onclick="saveGhRepo()">Save &amp; check</button></div>
           <div id="updStatus" class="muted small"></div>
-          <div class="row"><a id="updLink" class="primary" style="padding:9px 14px;border-radius:999px;text-decoration:none" href="#" target="_blank" rel="noopener" hidden>Download update</a></div></div>
+          <div class="row"><a id="updLink" class="primary" style="padding:9px 14px;border-radius:999px;text-decoration:none" href="#" target="_blank" rel="noopener" hidden>Download update</a><button id="updInstallBtn" class="ghost" onclick="installUpdateFromUI()" hidden>Install update</button></div></div>
 
         <div class="card"><h3>Support</h3><div class="row" style="flex-wrap:wrap"><button class="ghost" onclick="go('donate')"><span data-icon="heart"></span> Donate</button><button class="ghost" onclick="go('premium')"><span data-icon="sparkles"></span> Premium $0.10 (optional)</button></div><p class="muted small">Everything free right now. Relax is not affiliated with any provider, serves zero ads, and avoids ripping or bypassing paywalls/DRM.</p></div>
 
@@ -363,6 +370,8 @@
   <div class="pcontrols">
     <button class="icon" id="likeBtn" title="Like" aria-label="Like" onclick="rate('like')"><span data-icon="thumbsUp"></span></button>
     <button class="icon" id="favBtn" title="Favorite" aria-label="Favorite" aria-pressed="false" onclick="toggleFavorite()"><span data-icon="heart"></span></button>
+    <button class="icon" id="openBtn" title="Open song in its original app/page" aria-label="Open song" onclick="openCurrentSong()"><span data-icon="openExternal"></span></button>
+    <button class="icon" id="shareBtn" title="Share song (creates a Relax link)" aria-label="Share song" onclick="shareCurrent()"><span data-icon="share"></span></button>
     <button class="icon" id="dlBtn" title="Download" aria-label="Download" onclick="downloadCurrent()"><span data-icon="download"></span></button>
     <button class="icon" id="lyrBtn" title="Lyrics" aria-label="Lyrics" aria-pressed="false" onclick="toggleLyrics()"><span data-icon="mic"></span></button>
     <button class="icon" id="vidBtn" title="Show video" aria-label="Show or hide video" aria-pressed="false" onclick="toggleVideo()" hidden><span data-icon="video"></span></button>

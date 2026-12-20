@@ -410,3 +410,18 @@ html[data-theme="light"] .field input{background:rgba(15,20,35,.03)}
   *,*::before,*::after{transition-duration:.01ms!important;animation-duration:.01ms!important}
   .reveal{opacity:1;transform:none}
 }
+
+/* ---------- shared Relax link card ---------- */
+.shared-track{padding:26px 0 0}
+.shared-card{background:linear-gradient(160deg,var(--card-2),var(--card));border:1px solid var(--line);border-radius:24px;padding:22px;box-shadow:var(--shadow)}
+.shared-empty{padding:6px 2px}
+.shared-head{display:flex;flex-wrap:wrap;align-items:center;gap:20px}
+.shared-head .eyebrow{flex:0 0 100%;margin-bottom:0}
+.shared-art{width:132px;height:132px;border-radius:16px;object-fit:cover;border:1px solid var(--line);background:var(--card);flex:none}
+.shared-art-ph{display:grid;place-items:center;color:var(--muted)}
+.shared-art-ph svg{width:46px;height:46px}
+.shared-meta{flex:1 1 280px;min-width:0}
+.shared-meta h1{font-size:clamp(1.5rem,3.2vw,2.2rem);margin-bottom:.25em;overflow-wrap:anywhere}
+.shared-sub{color:var(--muted);margin-bottom:.5em;overflow-wrap:anywhere}
+.shared-note{max-width:62ch;margin-bottom:14px}
+.shared-actions{display:flex;flex-wrap:wrap;gap:10px}

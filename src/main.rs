@@ -17,6 +17,8 @@ mod wav;
 mod zip;
 mod http;
 mod oauth;
+mod discord;
+mod share;
 
 use model::{PlaybackQuality, Track};
 use provider::{MusicProvider, ProviderRegistry};
@@ -74,6 +76,7 @@ struct App {
     cache: cache::Cache,
     downloads_dir: PathBuf,
     settings: Mutex<Settings>,
+    discord: Mutex<discord::DiscordRpc>,
 }
 
 /// Default data location: per-user app data (NOT under Documents, which AV ransomware-shields often block).
@@ -137,17 +140,12 @@ fn main() {
         cache: cache::Cache::new(&data_dir),
         downloads_dir,
         settings: Mutex::new(Settings::load(&settings_path)),
+        discord: Mutex::new(discord::DiscordRpc::new()),
     });
 
-    {
-        // One automatic update check per app start: if a newer release exists,
-        // download it, install silently, and restart into it. No periodic polling.
-        let app2 = Arc::clone(&app);
-        std::thread::spawn(move || {
-            std::thread::sleep(std::time::Duration::from_secs(4));
-            auto_update_once(&app2);
-        });
-    }
+    // No silent self-update at startup: Relax only checks GitHub for a newer release (read-only).
+    // Installing an update is an explicit user action in Settings → Updates, and launches the
+    // downloaded installer visibly. This avoids hidden background execution and AV heuristics.
 
     let addr = format!("127.0.0.1:{port}");
     let listener = match TcpListener::bind(&addr) {
@@ -1082,11 +1080,10 @@ fn update_installing() -> &'static Mutex<bool> {
     INSTALLING.get_or_init(|| Mutex::new(false))
 }
 
-fn ps_quote(s: &str) -> String {
-    format!("'{}'", s.replace('\'', "''"))
-}
-
-fn perform_update_install(app: &App, from_auto: bool) -> Result<String, String> {
+/// Download the release installer and launch it visibly. Manual, user-initiated only:
+/// no PowerShell, no hidden window, no silent /S flag, no background process killing.
+/// The app exits so the installer can replace files; the user sees and confirms the installer UI.
+fn perform_update_install(app: &App) -> Result<String, String> {
     if !cfg!(windows) {
         return Err("Automatic update is available on Windows desktop only".into());
     }
@@ -1101,7 +1098,7 @@ fn perform_update_install(app: &App, from_auto: bool) -> Result<String, String> 
         if *g { return Err("Update already in progress".into()); }
         *g = true;
     }
-    match perform_update_install_inner(app, from_auto) {
+    match perform_update_install_inner(app) {
         Ok(v) => Ok(v),
         Err(e) => {
             if let Ok(mut g) = update_installing().lock() { *g = false; }
@@ -1110,7 +1107,7 @@ fn perform_update_install(app: &App, from_auto: bool) -> Result<String, String> 
     }
 }
 
-fn perform_update_install_inner(app: &App, from_auto: bool) -> Result<String, String> {
+fn perform_update_install_inner(app: &App) -> Result<String, String> {
     let check = update_check_json(app, "");
     if !check.contains("\"ok\":true") {
         return Err(crate::json::json_str(&check, "error").unwrap_or_else(|| "update check failed".into()));
@@ -1129,22 +1126,11 @@ fn perform_update_install_inner(app: &App, from_auto: bool) -> Result<String, St
 
     let updates_dir = app.data_dir.join("updates");
     std::fs::create_dir_all(&updates_dir).map_err(|e| format!("could not create updates folder: {e}"))?;
-    let marker = updates_dir.join("autoupdate-attempt.txt");
-    let now = account::now_unix();
-    if from_auto {
-        if let Ok(text) = std::fs::read_to_string(&marker) {
-            if let Some((v, at)) = text.trim().split_once('@') {
-                if v == latest {
-                    if let Ok(at) = at.parse::<i64>() {
-                        if now - at < 6 * 3600 {
-                            return Err("Automatic update for this version was already attempted recently; it will retry on a later restart".into());
-                        }
-                    }
-                }
-            }
-        }
-    }
-    let _ = std::fs::write(&marker, format!("{latest}@{now}\n"));
+    // Clean up the legacy hidden-PowerShell helper written by older builds.
+    let legacy_script = updates_dir.join("relax-update.ps1");
+    if legacy_script.exists() { let _ = std::fs::remove_file(&legacy_script); }
+    let legacy_marker = updates_dir.join("autoupdate-attempt.txt");
+    if legacy_marker.exists() { let _ = std::fs::remove_file(&legacy_marker); }
 
     let safe_ver: String = latest.chars().map(|c| {
         if c.is_ascii_alphanumeric() || c == '.' || c == '-' || c == '_' { c } else { '-' }
@@ -1156,51 +1142,25 @@ fn perform_update_install_inner(app: &App, from_auto: bool) -> Result<String, St
         let _ = std::fs::remove_file(&dest);
         return Err(format!("Downloaded installer has the wrong size ({len} bytes, expected {asset_size}); refusing to run it. Try again later."));
     }
+    // Basic executable sanity check: a Windows installer starts with the "MZ" header.
+    let mut magic = [0u8; 2];
+    let looks_like_exe = std::fs::File::open(&dest)
+        .and_then(|mut f| std::io::Read::read_exact(&mut f, &mut magic))
+        .map(|_| &magic == b"MZ")
+        .unwrap_or(false);
+    if !looks_like_exe {
+        let _ = std::fs::remove_file(&dest);
+        return Err("Downloaded file is not a valid Windows installer; refusing to run it.".into());
+    }
 
-    let install_dir = std::env::current_exe().ok()
-        .and_then(|p| p.parent().map(|d| d.to_path_buf()))
-        .unwrap_or_else(|| app.data_dir.clone());
-    let lines = [
-        "$ErrorActionPreference = 'SilentlyContinue'",
-        "try { Wait-Process -Id __PID__ -Timeout 25 } catch {}",
-        "Start-Sleep -Seconds 1",
-        "$dir = __DIR__",
-        "Get-Process | Where-Object { try { $_.Path -and $_.Path.StartsWith($dir) } catch { $false } } | Stop-Process -Force",
-        "Start-Sleep -Seconds 1",
-        "Start-Process -FilePath __DEST__ -ArgumentList '/S' -Wait",
-        "Start-Sleep -Seconds 1",
-        "$app = Join-Path $dir 'relax-tauri.exe'",
-        "if (!(Test-Path $app)) { $app = Join-Path $dir 'Relax.exe' }",
-        "if (Test-Path $app) { Start-Process -FilePath $app }",
-    ];
-    let script = lines.join("\n")
-        .replace("__PID__", &std::process::id().to_string())
-        .replace("__DIR__", &ps_quote(&install_dir.to_string_lossy()))
-        .replace("__DEST__", &ps_quote(&dest.to_string_lossy()));
-    let script_path = updates_dir.join("relax-update.ps1");
-    std::fs::write(&script_path, script).map_err(|e| format!("could not write updater script: {e}"))?;
-    std::process::Command::new("powershell")
-        .args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden", "-File"])
-        .arg(&script_path)
+    std::process::Command::new(&dest)
         .spawn()
-        .map_err(|e| format!("could not start the updater: {e}"))?;
+        .map_err(|e| format!("could not start the downloaded installer: {e}"))?;
     std::thread::spawn(|| {
-        std::thread::sleep(std::time::Duration::from_millis(1500));
+        std::thread::sleep(std::time::Duration::from_millis(900));
         std::process::exit(0);
     });
     Ok(latest)
-}
-
-/// One-shot automatic update, run once shortly after each app start.
-fn auto_update_once(app: &App) {
-    match perform_update_install(app, true) {
-        Ok(v) => eprintln!("[update] updated to v{v}; restarting into the new version"),
-        Err(e) => {
-            if std::env::var("RELAX_DEBUG_UPDATE").is_ok() {
-                eprintln!("[update] auto-update skipped: {e}");
-            }
-        }
-    }
 }
 
 /// Owner setup is ONE value: the Supabase Project ID. The URL is derived (https://<id>.supabase.co).
@@ -1326,17 +1286,28 @@ fn mime_for(name: &str) -> &'static str {
     else { "application/octet-stream" }
 }
 
-/// Best-effort open default browser (no external crate). Never fatal.
-/// Windows: use rundll32's FileProtocolHandler with the URL as ONE argv — going through
-/// `cmd /C start` unquoted let the shell split auth URLs at every `&`, truncating the
-/// query string (client_id/state/code_challenge) and producing broken sign-in pages.
+/// Best-effort open the user's default browser (no external crate). Never fatal.
+/// Windows: calls ShellExecuteW directly (no rundll32 / cmd shell process, which AV
+/// heuristics often flag), passing the URL as a single argument so `&` query strings stay intact.
+#[cfg(windows)]
 fn open_browser(url: &str) {
-    if cfg!(target_os = "windows") {
-        if std::process::Command::new("rundll32").args(["url.dll,FileProtocolHandler", url]).spawn().is_ok() {
-            return;
-        }
-        let _ = std::process::Command::new("cmd").args(["/C", "start", "", &format!("\"{url}\"")]).spawn();
-    } else if cfg!(target_os = "macos") {
+    use std::os::windows::ffi::OsStrExt;
+    #[link(name = "shell32")]
+    unsafe extern "system" {
+        fn ShellExecuteW(hwnd: *mut std::ffi::c_void, operation: *const u16, file: *const u16, parameters: *const u16, directory: *const u16, show_cmd: i32) -> *mut std::ffi::c_void;
+    }
+    let wide = |s: &str| -> Vec<u16> { std::ffi::OsStr::new(s).encode_wide().chain(std::iter::once(0)).collect() };
+    let op = wide("open");
+    let file = wide(url);
+    let rc = unsafe { ShellExecuteW(std::ptr::null_mut(), op.as_ptr(), file.as_ptr(), std::ptr::null(), std::ptr::null(), 1) };
+    if (rc as isize) <= 32 {
+        eprintln!("Could not open the browser automatically. Open this URL manually: {url}");
+    }
+}
+
+#[cfg(not(windows))]
+fn open_browser(url: &str) {
+    if cfg!(target_os = "macos") {
         let _ = std::process::Command::new("open").arg(url).spawn();
     } else {
         let _ = std::process::Command::new("xdg-open").arg(url).spawn();
@@ -1872,7 +1843,7 @@ fn route(app: &App, method: &str, path: &str, query: &[(String, String)], body: 
             }
         }
         ("GET", "/api/update/check") => ok_json(update_check_json(&app, &q("repo").unwrap_or_default())),
-        ("POST", "/api/update/install") => match perform_update_install(&app, false) {
+        ("POST", "/api/update/install") => match perform_update_install(&app) {
             Ok(v) => ok_json(format!("{{{},{},{}}}", json::kb("ok", true), json::kb("started", true), json::kv("version", &v))),
             Err(e) => ok_json(format!("{{{},{}}}", json::kb("ok", false), json::kv("error", &e))),
         },
@@ -2375,11 +2346,95 @@ fn route(app: &App, method: &str, path: &str, query: &[(String, String)], body: 
         // ---- settings ----
         ("GET", "/api/settings") => { let s = app.settings.lock().unwrap(); ok_json(s.to_json()) }
         ("POST", "/api/settings") => {
-            let mut s = app.settings.lock().unwrap();
-            apply_settings_form(&mut s, &form);
-            // Premium-only behaviors are still stored, but honestly only *effective* when premium.
-            let _ = s.save(&app.settings_path);
-            ok_json(s.to_json())
+            let (body, enabled, cid) = {
+                let mut s = app.settings.lock().unwrap();
+                apply_settings_form(&mut s, &form);
+                // Premium-only behaviors are still stored, but honestly only *effective* when premium.
+                let _ = s.save(&app.settings_path);
+                let enabled = s.discord_rpc;
+                let cid = effective_discord_client_id(&s);
+                (s.to_json(), enabled, cid)
+            };
+            // Turning Rich Presence off (or leaving the Client ID empty) clears Discord right away.
+            if !enabled || cid.trim().is_empty() {
+                if let Ok(mut d) = app.discord.lock() { d.clear(); }
+            }
+            ok_json(body)
+        }
+
+        // ---- Discord Rich Presence (local Discord desktop app, std-only IPC) ----
+        ("GET", "/api/discord/status") => {
+            let (enabled, cid_set) = { let s = app.settings.lock().unwrap(); (s.discord_rpc, !effective_discord_client_id(&s).trim().is_empty()) };
+            let d = app.discord.lock().unwrap();
+            ok_json(d.status_json(enabled, cid_set))
+        }
+        ("POST", "/api/discord/presence") => {
+            let (enabled, cid) = { let s = app.settings.lock().unwrap(); (s.discord_rpc, effective_discord_client_id(&s)) };
+            if !enabled || cid.trim().is_empty() {
+                let d = app.discord.lock().unwrap();
+                let st = d.status_json(enabled, !cid.trim().is_empty());
+                ok_json(format!("{{{},{}}}", json::kb("ok", true), strip_braces(&st)))
+            } else {
+                let clear = f("clear") == "1" || f("clear") == "true" || f("title").trim().is_empty();
+                let (sent, st) = {
+                    let mut d = app.discord.lock().unwrap();
+                    let res = if clear {
+                        d.clear();
+                        Ok(())
+                    } else {
+                        let playing = f("playing") == "true" || f("playing") == "1";
+                        let title = f("title");
+                        let artist = f("artist");
+                        let album = f("album");
+                        let provider = f("provider");
+                        let id = f("id");
+                        let position_ms = f("position_ms").parse::<i64>().unwrap_or(0).max(0);
+                        let duration_ms = f("duration_ms").parse::<i64>().unwrap_or(0).max(0);
+                        let now_ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0);
+                        let mut buttons = Vec::new();
+                        let open = crate::model::external_url(&provider, &id);
+                        if !open.is_empty() { buttons.push(("Open song".to_string(), open)); }
+                        let state_artist = if playing {
+                            artist.clone()
+                        } else if artist.trim().is_empty() {
+                            "Paused".to_string()
+                        } else {
+                            format!("{artist} · Paused")
+                        };
+                        let start = if playing { Some((now_ms - position_ms).max(1)) } else { None };
+                        let end = if playing && duration_ms > 0 && position_ms < duration_ms {
+                            Some((now_ms - position_ms + duration_ms).max(1))
+                        } else { None };
+                        let act = discord::Activity {
+                            kind: discord::ACTIVITY_LISTENING,
+                            title,
+                            artist: state_artist,
+                            album,
+                            start_ms: start,
+                            end_ms: end,
+                            buttons,
+                        };
+                        d.set_activity(&cid, Some(&act))
+                    };
+                    (res.is_ok(), d.status_json(enabled, true))
+                };
+                ok_json(format!("{{{},{},{}}}", json::kb("ok", true), json::kb("sent", sent), strip_braces(&st)))
+            }
+        }
+
+        // ---- share links + open-in-provider page ----
+        ("POST", "/api/share") => {
+            let track = track_from_form(&f);
+            let url = crate::share::share_url(&track);
+            let source_url = track.external_url();
+            ok_json(format!("{{{},{},{},{}}}",
+                json::kb("ok", true), json::kv("url", &url), json::kv("source_url", &source_url), json::kv("provider", &track.provider)))
+        }
+        ("GET", "/api/share/resolve") => {
+            match q("payload").and_then(|p| crate::share::decode_payload(&p)) {
+                Some(t) => ok_json(t.to_json()),
+                None => json_resp(400, format!("{{{}}}", json::kv("error", "This Relax link is invalid or incomplete."))),
+            }
         }
 
         // ---- local account ----
@@ -3111,6 +3166,8 @@ fn apply_settings_form(s: &mut Settings, form: &[(String, String)]) {
     if let Some(v) = f("preferred_quality") { s.preferred_quality = v; }
     if let Some(v) = f("onboarding_done") { s.onboarding_done = b(&v); }
     if let Some(v) = f("local_music_dir") { s.local_music_dir = v; }
+    if let Some(v) = f("discord_rpc") { s.discord_rpc = b(&v); }
+    if let Some(v) = f("discord_client_id") { s.discord_client_id = v.trim().to_string(); }
     // SmartRank weights (customizable)
     if let Some(v) = f("w_recency") { s.weights.recency = v.parse().unwrap_or(s.weights.recency); }
     if let Some(v) = f("w_frequency") { s.weights.frequency = v.parse().unwrap_or(s.weights.frequency); }
@@ -3125,6 +3182,11 @@ fn apply_settings_form(s: &mut Settings, form: &[(String, String)]) {
     if let Some(v) = f("w_diversity_penalty") { s.weights.diversity_penalty = v.parse().unwrap_or(s.weights.diversity_penalty); }
     if let Some(v) = f("w_max_per_artist_window") { s.weights.max_per_artist_window = v.parse().unwrap_or(s.weights.max_per_artist_window); }
     if let Some(v) = f("w_half_life_secs") { s.weights.half_life_secs = v.parse().unwrap_or(s.weights.half_life_secs); }
+}
+
+fn effective_discord_client_id(s: &Settings) -> String {
+    std::env::var("RELAX_DISCORD_CLIENT_ID").ok().map(|v| v.trim().to_string()).filter(|v| !v.is_empty())
+        .unwrap_or_else(|| s.discord_client_id.trim().to_string())
 }
 
 fn track_from_form(f: &dyn Fn(&str) -> String) -> Track {
@@ -3439,5 +3501,112 @@ mod multilingual_tests {
         let mut lowered: Vec<String> = variants.iter().map(|v| v.to_lowercase()).collect();
         lowered.sort(); lowered.dedup();
         assert!(!lowered.is_empty());
+    }
+}
+
+#[cfg(test)]
+mod server_smoke_tests {
+    use super::*;
+    use std::time::Duration;
+
+    fn spawn_test_server() -> (u16, PathBuf) {
+        let dir = std::env::temp_dir().join(format!("relax-smoke-{}-{}", std::process::id(), account::now_unix()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("downloads")).unwrap();
+        let app = Arc::new(App {
+            registry: ProviderRegistry::new("", &dir),
+            data_dir: dir.clone(),
+            settings_path: dir.join("settings.txt"),
+            history_path: dir.join("history.tsv"),
+            accounts_dir: dir.join("accounts"),
+            cache: cache::Cache::new(&dir),
+            downloads_dir: dir.join("downloads"),
+            settings: Mutex::new(Settings::default()),
+            discord: Mutex::new(discord::DiscordRpc::new()),
+        });
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            for s in listener.incoming().flatten() {
+                let a = Arc::clone(&app);
+                std::thread::spawn(move || handle(s, &a));
+            }
+        });
+        (port, dir)
+    }
+
+    fn http(port: u16, method: &str, path: &str, body: &str) -> (u16, String) {
+        let mut s = TcpStream::connect(("127.0.0.1", port)).unwrap();
+        s.set_read_timeout(Some(Duration::from_secs(8))).unwrap();
+        let req = format!(
+            "{method} {path} HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        );
+        s.write_all(req.as_bytes()).unwrap();
+        let mut out = Vec::new();
+        let _ = s.read_to_end(&mut out);
+        let text = String::from_utf8_lossy(&out).into_owned();
+        let status = text.split_whitespace().nth(1).and_then(|c| c.parse().ok()).unwrap_or(0);
+        let body = text.split_once("\r\n\r\n").map(|(_, b)| b.to_string()).unwrap_or_default();
+        (status, body)
+    }
+
+    #[test]
+    fn share_open_and_settings_routes_work() {
+        let (port, dir) = spawn_test_server();
+        let (st, settings) = http(port, "GET", "/api/settings", "");
+        assert_eq!(st, 200);
+        assert!(settings.contains("\"discord_rpc\":false"));
+        assert!(settings.contains("\"share_base\":"));
+
+        let (st, share) = http(port, "POST", "/api/share", "provider=ytmusic&id=dQw4w9WgXcQ&title=Test+Song&artist=Test+Artist&album=Album&source=YouTube+Music&duration_ms=213000");
+        assert_eq!(st, 200);
+        assert!(share.contains("\"ok\":true"));
+        assert!(share.contains("https://relax-tm.vercel.app/?track="));
+        assert!(share.contains("https://music.youtube.com/watch?v=dQw4w9WgXcQ"));
+        let payload = share.split("track=").nth(1).unwrap().split('"').next().unwrap().to_string();
+        let (st, resolved) = http(port, "GET", &format!("/api/share/resolve?payload={payload}"), "");
+        assert_eq!(st, 200);
+        assert!(resolved.contains("\"title\":\"Test Song\""));
+        assert!(resolved.contains("\"source_url\":\"https://music.youtube.com/watch?v=dQw4w9WgXcQ\""));
+        assert!(resolved.contains("\"duration_ms\":213000"));
+        let (st, _) = http(port, "GET", "/api/share/resolve?payload=bad", "");
+        assert_eq!(st, 400);
+
+        let (st, local) = http(port, "POST", "/api/share", "provider=local&id=C%3A%5Cmusic%5Ca.mp3&title=Local&artist=Me");
+        assert_eq!(st, 200);
+        assert!(local.contains("\"source_url\":\"\""));
+
+        let (st, _) = http(port, "POST", "/api/settings", "discord_rpc=true&discord_client_id=123456789");
+        assert_eq!(st, 200);
+        let (st, status) = http(port, "GET", "/api/discord/status", "");
+        assert_eq!(st, 200);
+        assert!(status.contains("\"enabled\":true"));
+        assert!(status.contains("\"client_id_set\":true"));
+        // clear=1 is safe without an active connection (never contacts Discord)
+        let (st, cleared) = http(port, "POST", "/api/discord/presence", "clear=1");
+        assert_eq!(st, 200);
+        assert!(cleared.contains("\"ok\":true"));
+        // Disabling via settings clears the client ID gate and reports off.
+        let (st, off) = http(port, "POST", "/api/settings", "discord_rpc=false");
+        assert_eq!(st, 200);
+        assert!(off.contains("\"discord_rpc\":false"));
+        let (_, status) = http(port, "GET", "/api/discord/status", "");
+        assert!(status.contains("\"enabled\":false"));
+        let (_, status) = http(port, "GET", "/api/discord/status", "");
+        assert!(!status.contains("\"connected\":true"));
+
+        let (st, html) = http(port, "GET", "/", "");
+        assert_eq!(st, 200);
+        for needle in ["id=\"openBtn\"", "id=\"shareBtn\"", "id=\"discordCard\"", "id=\"updInstallBtn\"", "s_discord_rpc", "s_discord_client_id"] {
+            assert!(html.contains(needle), "index.html missing {needle}");
+        }
+        let (st, js) = http(port, "GET", "/app.js", "");
+        assert_eq!(st, 200);
+        assert!(js.contains("function sharePayloadFromLocation"));
+        assert!(js.contains("function syncPresence"));
+        assert!(js.contains("function openTrack"));
+        assert!(!js.contains("if(silent)installUpdateNow"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

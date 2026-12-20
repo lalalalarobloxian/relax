@@ -84,8 +84,9 @@ impl Track {
     }
     pub fn to_json(&self) -> String {
         let qs: Vec<String> = self.quality_options.iter().map(|q| format!("\"{}\"", q.key())).collect();
-        let mut out = format!(
-            "{{{},{},{},{},{},{},{},{},{},{},{},{},\"quality_options\":[{}],{}}}",
+        let source_url = external_url(&self.provider, &self.id);
+        let out = format!(
+            "{{{},{},{},{},{},{},{},{},{},{},{},{},{},\"quality_options\":[{}],{},{}}}",
             crate::json::kv("id", &self.id),
             crate::json::kv("title", &self.title),
             crate::json::kv("artist", &self.artist),
@@ -100,9 +101,56 @@ impl Track {
             crate::json::kv("best_quality", self.best_quality().key()),
             qs.join(","),
             crate::json::kv("art_url", &self.art_url),
+            crate::json::kv("source_url", &source_url),
+            crate::json::kn("popularity", self.popularity as i64),
         );
-        out.insert_str(out.len() - 1, &format!(",{}", crate::json::kn("popularity", self.popularity as i64)));
         out
+    }
+    /// Public provider page for this track, when one exists. Empty for local/demo/radio.
+    pub fn external_url(&self) -> String { external_url(&self.provider, &self.id) }
+}
+
+/// Map a track (provider, id) to the public page where the song lives.
+/// Honest: local files, built-in demo tracks and live radio streams have no public page.
+pub fn external_url(provider: &str, id: &str) -> String {
+    let id = id.trim();
+    if id.is_empty() { return String::new(); }
+    let is_http = id.starts_with("https://") || id.starts_with("http://");
+    match provider {
+        "ytmusic" => {
+            if is_http { id.to_string() }
+            else { format!("https://music.youtube.com/watch?v={}", crate::json::url_encode(id)) }
+        }
+        "spotify" => {
+            if is_http { return id.to_string(); }
+            if let Some(rest) = id.strip_prefix("spotify:") {
+                let mut it = rest.splitn(2, ':');
+                if let (Some(kind), Some(sid)) = (it.next(), it.next()) {
+                    if matches!(kind, "track" | "album" | "playlist" | "episode" | "artist") && !sid.is_empty() && sid.chars().all(|c| c.is_ascii_alphanumeric()) {
+                        return format!("https://open.spotify.com/{kind}/{sid}");
+                    }
+                }
+                return String::new();
+            }
+            if id.chars().all(|c| c.is_ascii_alphanumeric()) {
+                format!("https://open.spotify.com/track/{id}")
+            } else {
+                String::new()
+            }
+        }
+        "soundcloud" => {
+            if is_http { return id.to_string(); }
+            if id.chars().all(|c| c.is_ascii_digit()) {
+                // Numeric SoundCloud IDs have no permalink without an API call; the official
+                // widget URL is the stable public player for that track.
+                format!("https://w.soundcloud.com/player/?url={}", crate::json::url_encode(&format!("https://api.soundcloud.com/tracks/{id}")))
+            } else {
+                String::new()
+            }
+        }
+        "archive" => format!("https://archive.org/details/{}", crate::json::url_encode(id)),
+        "podcast" => if is_http { id.to_string() } else { String::new() },
+        _ => String::new(),
     }
 }
 
@@ -192,5 +240,20 @@ mod tests {
     #[test]
     fn similarity_different() {
         assert!(similarity("Bohemian Rhapsody", "Stairway to Heaven") < 0.5);
+    }
+    #[test]
+    fn external_urls_are_safe_and_provider_specific() {
+        assert_eq!(external_url("ytmusic", "abc_123-XYZ"), "https://music.youtube.com/watch?v=abc_123-XYZ");
+        assert_eq!(external_url("spotify", "4uLU6hMCjMI75M1A2tKUQC"), "https://open.spotify.com/track/4uLU6hMCjMI75M1A2tKUQC");
+        assert_eq!(external_url("spotify", "spotify:track:4uLU6hMCjMI75M1A2tKUQC"), "https://open.spotify.com/track/4uLU6hMCjMI75M1A2tKUQC");
+        assert_eq!(external_url("spotify", "https://open.spotify.com/track/x"), "https://open.spotify.com/track/x");
+        assert_eq!(external_url("soundcloud", "https://soundcloud.com/a/b"), "https://soundcloud.com/a/b");
+        assert!(external_url("soundcloud", "12345").starts_with("https://w.soundcloud.com/player/?url="));
+        assert_eq!(external_url("archive", "my item"), "https://archive.org/details/my%20item");
+        assert_eq!(external_url("podcast", "https://example.com/ep.mp3"), "https://example.com/ep.mp3");
+        assert_eq!(external_url("local", "C:/music/a.mp3"), "");
+        assert_eq!(external_url("radio", "somafm-groove-salad"), "");
+        assert_eq!(external_url("demo", "demo-1"), "");
+        assert_eq!(external_url("ytmusic", "javascript:alert(1)"), "https://music.youtube.com/watch?v=javascript%3Aalert%281%29");
     }
 }

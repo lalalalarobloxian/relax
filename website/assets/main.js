@@ -317,6 +317,118 @@
     reveals.forEach(function (el) { el.classList.add('in'); });
   }
 
+  /* ---------- shared Relax links (?track=<base64url payload>) ---------- */
+  (function sharedTrack() {
+    function readPayload() {
+      try {
+        var q = new URLSearchParams(location.search).get('track');
+        if (q) return q;
+        var h = String(location.hash || '').replace(/^#/, '');
+        if (!h) return '';
+        var qi = h.indexOf('?');
+        var hp = new URLSearchParams(qi >= 0 ? h.slice(qi + 1) : h).get('track');
+        if (hp) return hp;
+        var m = h.match(/(?:^|&)track=([^&]+)/);
+        return m ? decodeURIComponent(m[1]) : '';
+      } catch (e) { return ''; }
+    }
+    function decodePayload(p) {
+      try {
+        var s = String(p || '').replace(/-/g, '+').replace(/_/g, '/').replace(/[^A-Za-z0-9+/=]/g, '');
+        while (s.length % 4) s += '=';
+        var bin = atob(s);
+        var bytes = new Uint8Array(bin.length);
+        for (var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+        var json = new TextDecoder().decode(bytes);
+        if (json.charAt(0) !== '{') return null;
+        var o = JSON.parse(json);
+        if (!o || typeof o !== 'object') return null;
+        var provider = String(o.provider || '').toLowerCase();
+        if (['ytmusic', 'spotify', 'soundcloud', 'archive', 'podcast', 'radio', 'local', 'demo', 'amazon', 'generic'].indexOf(provider) < 0) return null;
+        var id = String(o.id || '').slice(0, 2048), title = String(o.title || '').slice(0, 300);
+        if (!id.trim() && !title.trim()) return null;
+        var art = String(o.art_url || '');
+        if (!/^https?:\/\//i.test(art)) art = '';
+        return {
+          provider: provider, id: id, title: title,
+          artist: String(o.artist || '').slice(0, 300), album: String(o.album || '').slice(0, 300),
+          source: String(o.source || provider).slice(0, 120), art: art,
+          duration_ms: Math.max(0, Math.min(86400000, +o.duration_ms || 0))
+        };
+      } catch (e) { return null; }
+    }
+    function providerUrl(t) {
+      var id = String(t.id || '').trim();
+      if (!id) return '';
+      var http = /^https?:\/\//i.test(id);
+      if (t.provider === 'ytmusic') return http ? id : 'https://music.youtube.com/watch?v=' + encodeURIComponent(id);
+      if (t.provider === 'spotify') {
+        if (http) return id;
+        var m = id.match(/^spotify:(track|album|playlist|episode|artist):([A-Za-z0-9]+)$/);
+        if (m) return 'https://open.spotify.com/' + m[1] + '/' + m[2];
+        return /^[A-Za-z0-9]+$/.test(id) ? 'https://open.spotify.com/track/' + id : '';
+      }
+      if (t.provider === 'soundcloud') {
+        if (http) return id;
+        return /^\d+$/.test(id) ? 'https://w.soundcloud.com/player/?url=' + encodeURIComponent('https://api.soundcloud.com/tracks/' + id) : '';
+      }
+      if (t.provider === 'archive') return 'https://archive.org/details/' + encodeURIComponent(id);
+      if (t.provider === 'podcast') return http ? id : '';
+      return '';
+    }
+    function fmtDuration(ms) {
+      var s = Math.round((ms || 0) / 1000);
+      if (!s) return '';
+      var m = Math.floor(s / 60), r = s % 60;
+      return m + ':' + String(r).padStart(2, '0');
+    }
+    var payload = readPayload();
+    var section = $('#sharedTrack'), card = $('#sharedCard');
+    if (!payload || !section || !card) return;
+    var t = decodePayload(payload);
+    if (!t) {
+      card.innerHTML = '<div class="shared-empty"><b>This Relax link is invalid or incomplete.</b><p class="muted small">Ask the sender to share the song again from Relax.</p></div>';
+      section.hidden = false;
+      return;
+    }
+    var localUrl = 'http://127.0.0.1:8787/?track=' + encodeURIComponent(payload);
+    var ext = providerUrl(t);
+    var isLocal = t.provider === 'local';
+    var art = t.art ? '<img class="shared-art" src="' + escapeHtml(t.art) + '" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.style.display=\'none\'">' : '<span class="shared-art shared-art-ph" aria-hidden="true"><svg><use href="#i-music"/></svg></span>';
+    var sub = [t.artist, t.album, t.source].filter(Boolean).map(escapeHtml).join(' · ');
+    var dur = fmtDuration(t.duration_ms);
+    var actions = '';
+    if (!isLocal) {
+      actions += '<a class="btn btn-primary" href="' + escapeHtml(localUrl) + '"><svg aria-hidden="true"><use href="#i-play"/></svg> Open in Relax</a>';
+    }
+    if (ext) {
+      actions += '<a class="btn btn-ghost" href="' + escapeHtml(ext) + '" target="_blank" rel="noopener noreferrer">Open on ' + escapeHtml(t.source || t.provider) + '</a>';
+    }
+    actions += '<button class="btn btn-ghost" type="button" id="sharedCopy"><svg aria-hidden="true"><use href="#i-copy"/></svg> Copy link</button>';
+    card.innerHTML =
+      '<div class="shared-head"><span class="eyebrow"><span class="dot"></span>Shared on Relax</span>' + art +
+      '<div class="shared-meta"><h1 id="sharedTitle">' + escapeHtml(t.title || 'Unknown title') + '</h1>' +
+      '<p class="shared-sub">' + (sub || 'Unknown artist') + (dur ? ' · ' + dur : '') + '</p>' +
+      '<p class="muted small shared-note">' + (isLocal
+        ? 'This song is a local file on the sender’s device. It cannot travel in a link, so it will not play here.'
+        : 'Press <b>Open in Relax</b> on the device where Relax is installed (it opens the local app at 127.0.0.1:8787). Relax is not running? Open it first, then press the button again.') +
+      '</p><div class="shared-actions">' + actions + '</div></div></div>';
+    section.hidden = false;
+    var copyBtn = $('#sharedCopy');
+    if (copyBtn) copyBtn.addEventListener('click', function () {
+      var done = function () { toast('Relax link copied'); };
+      if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(location.href).then(done, fallback);
+      else fallback();
+      function fallback() {
+        var ta = document.createElement('textarea');
+        ta.value = location.href; document.body.appendChild(ta); ta.select();
+        try { document.execCommand('copy'); done(); } catch (e) { toast('Copy failed - copy the address bar instead'); }
+        document.body.removeChild(ta);
+      }
+    });
+    document.title = (t.title || 'Shared song') + (t.artist ? ' — ' + t.artist : '') + ' · Relax™';
+  })();
+
   /* ---------- misc ---------- */
   setText('#year', new Date().getFullYear());
 })();

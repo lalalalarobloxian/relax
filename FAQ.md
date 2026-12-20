@@ -52,3 +52,27 @@ not affiliated with providers.
 offline. `docs/PROVIDERS.md`.
 
 **Is everything free?** **Yes � everything is free right now.** The $0.10 Premium is an optional scaffold; no feature is currently gated. No ads. (Payments aren't wired in this offline build.)
+
+**Why does my antivirus or SmartScreen warn about Relax?** Relax is an unsigned Rust desktop app
+that runs a local web server and downloads music streams, which makes heuristic scanners cautious.
+Newer builds removed hidden PowerShell updaters, silent `/S` installs, background process killing
+and `rundll32`/`cmd` browser launches. Updates are manual: Relax downloads the installer, verifies
+its size and header, then opens the installer visibly for you to confirm. SmartScreen may still say
+"Unknown publisher" until the app is signed with a publicly trusted certificate. Relax never asks
+you to disable your antivirus; only download builds from the official GitHub Releases page.
+
+**How do I show what I'm listening to on Discord?** Open Settings → Sources & connections →
+Discord Rich Presence. Create a free application at the Discord Developer Portal, copy its
+Application ID (Client ID), paste it, tick the box and press Save & test. Relax talks only to the
+Discord desktop app on your PC over its local IPC pipe. No Discord login or password is used, and
+playback is never affected if Discord is closed.
+
+**What does "Open song" do?** It opens the song's public page on its original provider (YouTube
+Music, Spotify, SoundCloud, Internet Archive or the podcast page). Local files, demo tracks and
+radio streams have no public page, so Relax tells you that instead of opening something unrelated.
+
+**How does Share song work?** Relax packs the song details into a self-contained link
+(https://relax-tm.vercel.app/?track=...). The website shows a song card with a provider link and an
+"Open in Relax" button that hands the link to the app running on your PC. The song still streams
+from its original provider, so a track that is unavailable or region-locked there will not play.
+Local files stay on the device that shared them and cannot travel in a link.

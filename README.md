@@ -86,8 +86,36 @@ GET  /api/premium            POST /api/premium
 GET  /api/donate             POST /api/donate
 GET  /api/storage
 GET  /api/faq                GET  /api/credits
+GET  /api/discord/status     POST /api/discord/presence
+POST /api/share              GET  /api/share/resolve?payload=
+GET  /api/update/status      POST /api/update/install
 ```
-Env: `PORT` (8787), `RELAX_DATA`, `RELAX_MUSIC`, `RELAX_OPEN`, provider keys (see `docs/PROVIDERS.md`).
+Env: `PORT` (8787), `RELAX_DATA`, `RELAX_MUSIC`, `RELAX_OPEN`, `RELAX_SHARE_BASE`,
+`RELAX_DISCORD_CLIENT_ID`, provider keys (see `docs/PROVIDERS.md`).
+
+## Updates, Discord Rich Presence, sharing and antivirus flags
+- **Updates are manual and visible.** Relax checks GitHub Releases once at startup (read-only) and
+  tells you when a newer version exists. Pressing **Install update** downloads the installer, checks
+  its size and `MZ` header, then launches it normally so you confirm it in the installer UI. Relax
+  never runs hidden PowerShell scripts, never installs silently with `/S`, and never kills processes
+  in the background. Legacy `relax-update.ps1` files from older builds are removed.
+- **Browser opening uses `ShellExecuteW`** directly instead of `rundll32` / `cmd /C start`.
+- **Discord Rich Presence** (`Settings → Sources & connections`) uses Discord's local IPC pipe with
+  no external crates. You need a free Discord application **Client ID** (Developer Portal → New
+  Application → copy Application ID), or set `RELAX_DISCORD_CLIENT_ID`. The activity shows song,
+  artist, live progress and an **Open song** button. It degrades honestly when Discord is closed or
+  no Client ID is set. No Discord login or password is ever requested.
+- **Open song** opens the public provider page for YouTube Music, Spotify, SoundCloud, Internet
+  Archive and podcasts. Local files, demo tracks and radio streams have no public page and say so.
+- **Share song** creates a self-contained Relax link (`https://relax-tm.vercel.app/?track=…`,
+  override with `RELAX_SHARE_BASE`). The marketing site renders a song card and an **Open in Relax**
+  button that hands the link to the local app at `http://127.0.0.1:8787/?track=…`. Local files
+  cannot travel in a link and are rejected honestly.
+- **Antivirus / SmartScreen honesty:** these changes remove common heuristic triggers, but Relax
+  binaries are not signed by a publicly trusted certificate. SmartScreen may still show
+  “Unknown publisher” and some AV engines may still flag unsigned Rust executables. A fully clean
+  reputation requires code signing with a trusted certificate and/or submitting the binary to
+  Microsoft. Relax never asks you to disable your antivirus.
 
 ## Easy steps (for non-tech users) — see `docs/EASY-STEPS.md`
 1. Open Relax. 2. Pick Demo or add local music. 3. Search. 4. Press **Play**. 5. 👍 like / 👎 skip.

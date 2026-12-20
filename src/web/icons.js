@@ -38,6 +38,9 @@ const ICONS = {
   clock:'<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
   mic:'<rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0M12 19v3"/>',
   video:'<rect x="2" y="5" width="20" height="14" rx="3"/><path d="M10 9l5 3-5 3z"/>',
+  openExternal:'<path d="M14 3h7v7"/><path d="M10 14L21 3"/><path d="M21 14v5a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5"/>',
+  share:'<circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="M8.6 10.7l6.8-4M8.6 13.3l6.8 4"/>',
+  discord:'<path d="M8 11h.01M16 11h.01"/><path d="M7.5 6.5C9 6 10.5 5.8 12 5.8s3 .2 4.5.7c1.5 2 2.2 4.4 2 7.2-1.2 1.4-2.8 2.3-4.5 2.8l-.9-1.4M7.5 6.5C6 8.5 5.3 10.9 5.5 13.7c1.2 1.4 2.8 2.3 4.5 2.8l.9-1.4"/><path d="M9.5 14.5c1.6.7 3.4.7 5 0"/>',
 };
 
 function icon(name, size) {
